@@ -103,6 +103,7 @@ enum Paren {
 }
 
 #[derive(Clone, Copy, Debug)]
+#[allow(clippy::struct_excessive_bools)]
 struct Brace {
     /// A `}` that closes this brace completes a statement.
     ends_stmt: bool,
@@ -110,9 +111,12 @@ struct Brace {
     stmt_ctx: bool,
     /// Automatic semicolon insertion can happen inside (statements, class members).
     asi: bool,
+    /// The body of an arrow function: a `}` here is never followed by a division.
+    arrow: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
+#[allow(clippy::struct_excessive_bools)]
 struct Prev {
     kind: Kind,
     start: usize,
@@ -123,7 +127,12 @@ struct Prev {
     closed: Option<Brace>,
     stmt_start: bool,
     dot_before: bool,
+    /// A `:` that ends a label or a `case` / `default` (not `?:` or a property).
+    label: bool,
 }
+
+/// Deepest `${ `${ ... }` }` nesting accepted (the scan is recursive).
+const MAX_TEMPLATE_DEPTH: usize = 1000;
 
 /// Keywords after which a `/` starts a regular expression.
 const REGEX_KEYWORDS: &[&str] = &[
@@ -140,6 +149,7 @@ const REGEX_KEYWORDS: &[&str] = &[
     "else",
     "yield",
     "await",
+    "of",
     "extends",
     "default",
 ];
@@ -175,6 +185,14 @@ const NEVER_END: &[&str] = &[
 
 /// Keywords that bind to what follows on the same line.
 const RESTRICTED: &[&str] = &["return", "break", "continue", "throw", "yield", "async"];
+
+/// Words that cannot end an expression, so a `{` after them is not a new block.
+fn is_keyword_like(w: &str) -> bool {
+    REGEX_KEYWORDS.contains(&w)
+        || NEVER_END.contains(&w)
+        || RESTRICTED.contains(&w)
+        || matches!(w, "static" | "get" | "set")
+}
 
 const CONTROL_KEYWORDS: &[&str] = &["if", "for", "while", "switch", "with", "catch"];
 
@@ -218,6 +236,10 @@ struct Minifier<'a> {
     last_semi: Option<(usize, bool)>,
     /// Token trace, only filled by [`debug_tokens`].
     trace: Option<Vec<(usize, usize)>>,
+    /// Was there a line break before the token being emitted?
+    nl_before: bool,
+    /// One entry per open bracket level: pending `?` waiting for their `:`.
+    ternary: Vec<u32>,
 }
 
 impl<'a> Minifier<'a> {
@@ -236,6 +258,8 @@ impl<'a> Minifier<'a> {
             pending_class: None,
             last_semi: None,
             trace: None,
+            nl_before: false,
+            ternary: vec![0],
         }
     }
 
@@ -286,17 +310,11 @@ impl<'a> Minifier<'a> {
                     newline = true;
                     self.pos += 1;
                 }
-                b'/' if self.pos + 1 < n && b[self.pos + 1] == b'/' => {
-                    while self.pos < n && b[self.pos] != b'\n' && b[self.pos] != b'\r' {
-                        if b[self.pos] == 0xE2
-                            && self.pos + 2 < n
-                            && b[self.pos + 1] == 0x80
-                            && (b[self.pos + 2] == 0xA8 || b[self.pos + 2] == 0xA9)
-                        {
-                            break;
-                        }
-                        self.pos += 1;
-                    }
+                b'/' if self.pos + 1 < n && b[self.pos + 1] == b'/' => self.skip_line_comment(),
+                // Annex B HTML-like comments: `<!--` anywhere, `-->` at a line start.
+                b'<' if b[self.pos..].starts_with(b"<!--") => self.skip_line_comment(),
+                b'-' if (newline || self.prev.is_none()) && b[self.pos..].starts_with(b"-->") => {
+                    self.skip_line_comment();
                 }
                 b'/' if self.pos + 1 < n && b[self.pos + 1] == b'*' => {
                     let start = self.pos;
@@ -338,6 +356,22 @@ impl<'a> Minifier<'a> {
             }
         }
         Ok(Gap { newline, comments })
+    }
+
+    /// Skips to the end of the current line (a single-line comment body).
+    fn skip_line_comment(&mut self) {
+        let b = self.b;
+        let n = b.len();
+        while self.pos < n && b[self.pos] != b'\n' && b[self.pos] != b'\r' {
+            if b[self.pos] == 0xE2
+                && self.pos + 2 < n
+                && b[self.pos + 1] == 0x80
+                && (b[self.pos + 2] == 0xA8 || b[self.pos + 2] == 0xA9)
+            {
+                break;
+            }
+            self.pos += 1;
+        }
     }
 
     /// Writes the license comments found in a gap. They are only kept when
@@ -479,6 +513,14 @@ impl<'a> Minifier<'a> {
     }
 
     fn scan_template(&self, start: usize) -> Result<usize> {
+        self.scan_template_at(start, 0)
+    }
+
+    /// Scans a template literal nested `depth` levels deep.
+    fn scan_template_at(&self, start: usize, depth: usize) -> Result<usize> {
+        if depth > MAX_TEMPLATE_DEPTH {
+            return Err(self.err(start, "template literals nested too deep"));
+        }
         let b = self.b;
         let n = b.len();
         let mut i = start + 1;
@@ -490,7 +532,7 @@ impl<'a> Minifier<'a> {
                 b'\\' => i += 2,
                 b'`' => return Ok(i + 1),
                 b'$' if i + 1 < n && b[i + 1] == b'{' => {
-                    i = self.scan_template_expr(i + 2, start)?;
+                    i = self.scan_template_expr(i + 2, start, depth)?;
                 }
                 _ => i += 1,
             }
@@ -500,7 +542,12 @@ impl<'a> Minifier<'a> {
     /// Scans a `${ ... }` expression; `pos` is just after `${`. The expression is
     /// tokenized (it may hold regexes, strings, nested templates) so that a
     /// quote or a brace inside a regex does not fool the scan.
-    fn scan_template_expr(&self, mut pos: usize, tpl_start: usize) -> Result<usize> {
+    fn scan_template_expr(
+        &self,
+        mut pos: usize,
+        tpl_start: usize,
+        tpl_depth: usize,
+    ) -> Result<usize> {
         let bytes = self.b;
         let len = bytes.len();
         let mut depth = 1usize;
@@ -544,7 +591,7 @@ impl<'a> Minifier<'a> {
                 pos = self.lex_string(pos)?;
                 regex_ok = false;
             } else if cur == b'`' {
-                pos = self.scan_template(pos)?;
+                pos = self.scan_template_at(pos, tpl_depth + 1)?;
                 regex_ok = false;
             } else if cur == b'/' && regex_ok {
                 pos = self.lex_regex(pos)?;
@@ -644,6 +691,7 @@ impl<'a> Minifier<'a> {
         }
 
         self.flush_comments(gap);
+        self.nl_before = gap.newline;
 
         if kind == Kind::Punct && text == "}" {
             self.drop_removable_semi();
@@ -667,6 +715,7 @@ impl<'a> Minifier<'a> {
             closed: None,
             stmt_start,
             dot_before,
+            label: false,
         };
 
         match kind {
@@ -762,19 +811,43 @@ impl<'a> Minifier<'a> {
                 let brace = self.classify_brace();
                 self.braces.push(brace);
                 self.asi_ctx.push(brace.asi);
+                self.ternary.push(0);
             }
             "}" => self.close_brace(info),
             "[" => {
                 self.asi_ctx.push(false);
+                self.ternary.push(0);
             }
+            "?" => {
+                if let Some(t) = self.ternary.last_mut() {
+                    *t += 1;
+                }
+            }
+            ":" => self.colon(info),
             "]" | "++" | "--" => {
                 if text == "]" {
                     self.asi_ctx.pop();
+                    self.pop_ternary();
                 }
                 info.nl = Nl::Maybe;
                 info.regex_ok = false;
             }
             _ => {}
+        }
+    }
+
+    /// Closes a `?` of a conditional, or marks the `:` as a label colon.
+    fn colon(&mut self, info: &mut Prev) {
+        match self.ternary.last_mut() {
+            Some(t) if *t > 0 => *t -= 1,
+            _ => info.label = self.braces.last().is_none_or(|b| b.stmt_ctx),
+        }
+    }
+
+    /// Drops the ternary counter of the bracket level being closed.
+    fn pop_ternary(&mut self) {
+        if self.ternary.len() > 1 {
+            self.ternary.pop();
         }
     }
 
@@ -794,11 +867,13 @@ impl<'a> Minifier<'a> {
         };
         self.parens.push(kind);
         self.asi_ctx.push(false);
+        self.ternary.push(0);
     }
 
     /// Pops the matching `(` and sets the rules of the `)` being emitted.
     fn close_paren(&mut self, info: &mut Prev) {
         self.asi_ctx.pop();
+        self.pop_ternary();
         let k = self.parens.pop().unwrap_or(Paren::Other);
         info.paren = Some(k);
         if k == Paren::Control {
@@ -813,14 +888,16 @@ impl<'a> Minifier<'a> {
     /// Pops the matching `{` and sets the rules of the `}` being emitted.
     fn close_brace(&mut self, info: &mut Prev) {
         self.asi_ctx.pop();
+        self.pop_ternary();
         let b = self.braces.pop().unwrap_or(Brace {
             ends_stmt: false,
             stmt_ctx: false,
             asi: true,
+            arrow: false,
         });
         info.closed = Some(b);
         info.nl = if b.ends_stmt { Nl::Never } else { Nl::Maybe };
-        info.regex_ok = b.ends_stmt;
+        info.regex_ok = b.ends_stmt || b.arrow;
     }
 
     /// Writes a `;` and records whether it could later be dropped.
@@ -862,6 +939,7 @@ impl<'a> Minifier<'a> {
             ends_stmt: true,
             stmt_ctx: true,
             asi: true,
+            arrow: false,
         };
         // Unknown `{`: not a statement end, but still assume ASI can happen
         // inside. Erring this way only ever keeps a line break.
@@ -869,12 +947,14 @@ impl<'a> Minifier<'a> {
             ends_stmt: false,
             stmt_ctx: false,
             asi: true,
+            arrow: false,
         };
         // A `{` that can only be an object literal: no ASI inside.
         const LITERAL: Brace = Brace {
             ends_stmt: false,
             stmt_ctx: false,
             asi: false,
+            arrow: false,
         };
         let src = self.src;
         let after_word_or_paren = self
@@ -885,6 +965,7 @@ impl<'a> Minifier<'a> {
                 ends_stmt: decl,
                 stmt_ctx: false,
                 asi: true,
+                arrow: false,
             };
         }
         let Some(p) = self.prev else { return STMT };
@@ -896,6 +977,7 @@ impl<'a> Minifier<'a> {
                         ends_stmt: false,
                         stmt_ctx: true,
                         asi: true,
+                        arrow: false,
                     },
                     _ => STMT,
                 },
@@ -903,6 +985,7 @@ impl<'a> Minifier<'a> {
                     ends_stmt: false,
                     stmt_ctx: true,
                     asi: true,
+                    arrow: true,
                 },
                 ";" => STMT,
                 "{" => {
@@ -913,16 +996,20 @@ impl<'a> Minifier<'a> {
                     }
                 }
                 "}" => {
-                    if p.closed.is_some_and(|b| b.ends_stmt) {
+                    if p.closed.is_some_and(|b| b.ends_stmt) || self.nl_before {
                         STMT
                     } else {
                         OBJ
                     }
                 }
                 // A `{` right after an operator is an expression: an object literal.
+                ":" if p.label => STMT,
+                "]" | "++" | "--" if self.nl_before => STMT,
                 ":" | "]" | "++" | "--" => OBJ,
                 _ => LITERAL,
             },
+            Kind::Num | Kind::Str | Kind::Template | Kind::Regex if self.nl_before => STMT,
+            Kind::Word if self.nl_before && !p.dot_before && !is_keyword_like(pt) => STMT,
             Kind::Word if !p.dot_before && matches!(pt, "else" | "do" | "try" | "finally") => STMT,
             _ => OBJ,
         }
@@ -1182,6 +1269,55 @@ mod tests {
     fn regression_line_separator_in_template_expression_does_not_hang() {
         assert!(minify("`${\u{2028}").is_err());
         assert_eq!(m("`${\u{2028}a}`"), "`${\u{2028}a}`");
+    }
+
+    #[test]
+    fn html_like_comments() {
+        assert_eq!(
+            m("var a=1;\n<!-- hi\nconsole.log(a)"),
+            "var a=1;console.log(a)"
+        );
+        assert_eq!(m("x=a<!--b\nconsole.log(x)"), "x=a\nconsole.log(x)");
+        assert_eq!(
+            m("var a=1;\n-->c\nconsole.log(a)"),
+            "var a=1;console.log(a)"
+        );
+        assert_eq!(m("/*\n*/-->c\nx"), "x");
+        assert_eq!(m("a = '<!--'; b = `-->`"), "a='<!--';b=`-->`");
+        assert_eq!(m("x = a --> 0"), "x=a-->0");
+    }
+
+    #[test]
+    fn regex_after_statement_block_brace() {
+        for src in [
+            "switch(1){case 1:{}\n/ +/.test(s)}",
+            "lbl:{}\n/ a  b/.test(s)",
+            "x=1\n{}\n/ a  b/.test(s)",
+            "var f=()=>{}\n/ x  y/.test(s)",
+        ] {
+            assert!(m(src).contains("/ "), "{src}");
+        }
+        assert_eq!(m("a = {}\n/ 2 / 1"), "a={}\n/2/1");
+        assert_eq!(m("a = x ? {} : 1\n/ 2 / 1"), "a=x?{}:1\n/2/1");
+        assert_eq!(m("a = function(){}\n/ 2 / 1"), "a=function(){}\n/2/1");
+    }
+
+    #[test]
+    fn regex_after_of() {
+        assert_eq!(
+            m("for(const x of /a  b/.exec(s));"),
+            "for(const x of/a  b/.exec(s));"
+        );
+    }
+
+    #[test]
+    fn template_nesting_is_limited() {
+        let deep = "`${".repeat(60_000);
+        let e = minify(&deep).unwrap_err();
+        assert!(e.to_string().contains("too deep"));
+        assert_eq!((e.line, e.column > 0), (1, true));
+        let ok = format!("{}1{}", "`${".repeat(50), "}`".repeat(50));
+        assert!(minify(&ok).is_ok());
     }
 
     #[test]

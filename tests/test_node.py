@@ -61,6 +61,33 @@ SCRIPTS = {
         switch (2) { case 1: console.log('one'); break; case 2: { console.log('two') } default: console.log('fall') }
         try { throw new Error('x') } catch { console.log('caught') } finally { console.log('done') }
     """,
+    "html_comments": """
+        var a = 1;
+        <!-- hi
+        console.log(a)
+        var x = a<!--b
+        console.log(x)
+        --> c
+        /*
+        */--> d
+        console.log(a)
+    """,
+    "regex_after_block": """
+        var s = 'a  b'
+        switch (1) { case 1: {}
+        / +/.test(s) && console.log('case')
+        }
+        lbl: {}
+        / +/.test(s) && console.log('label')
+        var y = 1
+        {}
+        / +/.test(s) && console.log('block')
+        var f = () => {}
+        / +/.test(s) && console.log('arrow')
+        var o = {}
+        console.log(8 / 2 / 2, o)
+        for (const t of /a  b/.exec(s)) console.log(t)
+    """,
 }
 
 
