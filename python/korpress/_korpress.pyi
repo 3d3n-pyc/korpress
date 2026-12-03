@@ -21,7 +21,6 @@ class KorpressError(ValueError):
     line: int
     column: int
 
-
 def minify_html(
     src: str,
     *,
