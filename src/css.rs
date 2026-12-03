@@ -31,7 +31,7 @@ pub fn minify(src: &str) -> String {
 #[must_use]
 pub fn minify_with(src: &str, opts: &Options) -> String {
     let mut m = Minifier::new(src, opts);
-    m.items(false);
+    m.items();
     m.out
 }
 
@@ -42,7 +42,7 @@ pub fn minify_declarations(src: &str) -> String {
         keep_important_comments: false,
     };
     let mut m = Minifier::new(src, &opts);
-    m.items(false);
+    m.items();
     if m.out.ends_with(';') && !m.out.ends_with("\\;") {
         m.out.pop();
     }
@@ -206,6 +206,38 @@ fn find_top_level_colon(bytes: &[u8]) -> Option<usize> {
     None
 }
 
+/// Is this prelude a custom property whose value is a `{}` block (`--x:{a:b}`)?
+fn is_custom_declaration(text: &str) -> bool {
+    let t = plain(text);
+    t.starts_with("--") && find_top_level_colon(t.as_bytes()).is_some()
+}
+
+/// Index just after the `}` matching the `{` at `i` (or the end of input).
+fn skip_block(bytes: &[u8], mut i: usize) -> usize {
+    let length = bytes.len();
+    let mut depth = 0usize;
+    while i < length {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'"' | b'\'' => i = skip_string(bytes, i),
+            b'/' if i + 1 < length && bytes[i + 1] == b'*' => i = skip_comment(bytes, i),
+            b'{' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                i += 1;
+                if depth == 0 {
+                    return i;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    length
+}
+
 /// Removes comments and trims. Used for property names and stray text.
 fn plain(s: &str) -> String {
     let bytes = s.as_bytes();
@@ -324,73 +356,80 @@ impl<'a> Minifier<'a> {
         }
     }
 
-    /// Parses items until the `}` closing the current block (not consumed) or EOF.
-    fn items(&mut self, nested: bool) {
-        let src = self.src;
-        let bytes = self.bytes;
-        let length = bytes.len();
+    /// Parses the whole input. Nested blocks are tracked on an explicit stack,
+    /// so deeply nested input cannot overflow the call stack.
+    fn items(&mut self) {
+        let length = self.bytes.len();
+        let mut stack: Vec<(usize, usize)> = Vec::new();
         loop {
             self.skip_trivia();
             if self.pos >= length {
-                return;
+                break;
             }
-            match bytes[self.pos] {
+            match self.bytes[self.pos] {
                 b'}' => {
-                    if nested {
-                        return;
-                    }
                     self.pos += 1;
-                    continue;
+                    if let Some(frame) = stack.pop() {
+                        self.close_block(frame);
+                    }
                 }
-                b';' => {
-                    self.pos += 1;
-                    continue;
-                }
-                _ => {}
+                b';' => self.pos += 1,
+                _ => self.item(&mut stack),
             }
-            let start = self.pos;
-            let (end, term) = self.scan_prelude(start);
-            let end = end.min(length);
-            let text = &src[start..end];
-            match term {
-                Term::Open => {
-                    let mark = self.out.len();
-                    if text.starts_with('@') {
-                        let p = minify_at_prelude(text);
-                        self.out.push_str(&p);
-                    } else {
-                        let p = minify_selector(text);
-                        self.out.push_str(&p);
-                    }
-                    self.out.push('{');
-                    let body = self.out.len();
-                    self.pos = end + 1;
-                    self.items(true);
-                    if self.pos < length {
-                        self.pos += 1; // the closing brace
-                    }
-                    if self.out.len() > body
-                        && self.out.ends_with(';')
-                        && !self.out.ends_with("\\;")
-                    {
-                        self.out.pop();
-                    }
-                    if self.out.len() == body {
-                        // empty rule: drop it entirely
-                        self.out.truncate(mark);
-                    } else {
-                        self.out.push('}');
-                    }
-                }
-                Term::Semi => {
-                    self.pos = end + 1;
-                    self.declaration(text);
-                }
-                Term::Close | Term::Eof => {
-                    self.pos = end;
-                    self.declaration(text);
-                }
+        }
+        while let Some(frame) = stack.pop() {
+            self.close_block(frame);
+        }
+    }
+
+    /// Parses one rule opening or one declaration at `self.pos`.
+    fn item(&mut self, stack: &mut Vec<(usize, usize)>) {
+        let src = self.src;
+        let start = self.pos;
+        let (end, term) = self.scan_prelude(start);
+        let end = end.min(src.len());
+        let mut text = &src[start..end];
+        match term {
+            Term::Open if is_custom_declaration(text) => {
+                let block_end = skip_block(self.bytes, end);
+                text = &src[start..block_end];
+                self.pos = block_end;
+                self.declaration(text);
             }
+            Term::Open => {
+                let mark = self.out.len();
+                if text.starts_with('@') {
+                    let p = minify_at_prelude(text);
+                    self.out.push_str(&p);
+                } else {
+                    let p = minify_selector(text);
+                    self.out.push_str(&p);
+                }
+                self.out.push('{');
+                stack.push((mark, self.out.len()));
+                self.pos = end + 1;
+            }
+            Term::Semi => {
+                self.pos = end + 1;
+                self.declaration(text);
+            }
+            Term::Close | Term::Eof => {
+                self.pos = end;
+                self.declaration(text);
+            }
+        }
+    }
+
+    /// Ends a block opened at `(mark, body)`: drops the last `;`, and the
+    /// whole rule when it is empty.
+    fn close_block(&mut self, (mark, body): (usize, usize)) {
+        if self.out.len() > body && self.out.ends_with(';') && !self.out.ends_with("\\;") {
+            self.out.pop();
+        }
+        if self.out.len() == body {
+            self.out.truncate(mark);
+        } else {
+            self.out.push('}');
         }
     }
 
@@ -456,7 +495,6 @@ fn minify_selector(text: &str) -> String {
         }
         if byte == b'/' && i + 1 < length && bytes[i + 1] == b'*' {
             i = skip_comment(bytes, i);
-            pending = true;
             continue;
         }
         if pending {
@@ -670,6 +708,35 @@ fn hash_color(value: &str, bytes: &[u8], start: usize, keep_hex: bool, out: &mut
     i
 }
 
+/// Is the whitespace between the output so far and the next byte useless?
+fn gap_dropped(out: &str, next: u8) -> bool {
+    let after = match out.as_bytes().last() {
+        None => true,
+        Some(&l) => matches!(l, b',' | b'(' | b'/' | b'!'),
+    };
+    after || matches!(next, b',' | b')' | b'/' | b'!')
+}
+
+/// Does a number start at `bytes[i]` (`1`, `.5`, `-1`, `+.5`)?
+fn starts_number(bytes: &[u8], i: usize) -> bool {
+    let at = |k: usize| bytes.get(i + k).copied().unwrap_or(0);
+    let (byte, next) = (at(0), at(1));
+    byte.is_ascii_digit()
+        || (byte == b'.' && next.is_ascii_digit())
+        || ((byte == b'+' || byte == b'-')
+            && (next.is_ascii_digit() || (next == b'.' && at(2).is_ascii_digit())))
+}
+
+/// Copies `.` and the digits after it as they are. Returns the new index.
+fn copy_fraction(value: &str, bytes: &[u8], i: usize, out: &mut String) -> usize {
+    let mut end = i + 1;
+    while end < bytes.len() && bytes[end].is_ascii_digit() {
+        end += 1;
+    }
+    out.push_str(&value[i..end]);
+    end
+}
+
 /// Value of a regular declaration: whitespace, numbers, colors and `url()` are shortened.
 fn minify_value(value: &str, prop: &str) -> String {
     let bytes = value.as_bytes();
@@ -681,6 +748,8 @@ fn minify_value(value: &str, prop: &str) -> String {
     let mut math: Vec<bool> = Vec::new();
     let keep_zero_unit = prop.contains("flex");
     let keep_hex = prop.contains("filter");
+    // Input index where the last number ended: a `.5` right after it is a new number.
+    let mut number_end = usize::MAX;
 
     while i < length {
         let byte = bytes[i];
@@ -694,24 +763,17 @@ fn minify_value(value: &str, prop: &str) -> String {
             pending = true;
             continue;
         }
+        let glued = !pending && out.as_bytes().last().is_some_and(|&l| is_ident_byte(l));
+        let after_number = i == number_end;
         if pending {
-            let drop = match out.as_bytes().last() {
-                None => true,
-                Some(&l) => matches!(l, b',' | b'(' | b'/' | b'!'),
-            } || matches!(byte, b',' | b')' | b'/' | b'!');
-            if !drop {
+            if !gap_dropped(&out, byte) {
                 out.push(' ');
             }
             pending = false;
         }
         let in_math = math.last().copied().unwrap_or(false);
         let next = if i + 1 < length { bytes[i + 1] } else { 0 };
-        let next2 = if i + 2 < length { bytes[i + 2] } else { 0 };
-
-        let starts_number = byte.is_ascii_digit()
-            || (byte == b'.' && next.is_ascii_digit())
-            || ((byte == b'+' || byte == b'-')
-                && (next.is_ascii_digit() || (next == b'.' && next2.is_ascii_digit())));
+        let starts_number = starts_number(bytes, i);
 
         if byte == b'"' || byte == b'\'' {
             let e = skip_string(bytes, i).min(length);
@@ -726,9 +788,17 @@ fn minify_value(value: &str, prop: &str) -> String {
             out.push(')');
             i += 1;
         } else if byte == b'#' {
-            i = hash_color(value, bytes, i, keep_hex, &mut out);
+            // `foo#aabbcc` is not a color: leave it alone.
+            i = hash_color(value, bytes, i, keep_hex || glued, &mut out);
+        } else if byte == b'.' && glued && !after_number {
+            // `b1.05`: the `.05` belongs to the identifier before it.
+            i = copy_fraction(value, bytes, i, &mut out);
         } else if starts_number {
+            if byte == b'.' && after_number {
+                out.push(' ');
+            }
             i = number(value, bytes, i, in_math, keep_zero_unit, &mut out);
+            number_end = i;
         } else if is_ident_start(byte) || (byte == b'-' && (is_ident_start(next) || next == b'-')) {
             let out_start = out.len();
             let start = i;
@@ -1137,5 +1207,42 @@ mod tests {
         ] {
             let _ = m(s);
         }
+    }
+
+    #[test]
+    fn deep_nesting_does_not_overflow() {
+        let n = 60_000;
+        let src = "a{".repeat(n) + &"}".repeat(n);
+        assert_eq!(m(&src), "");
+        let src = "a{b:c;".repeat(n) + &"}".repeat(n);
+        let out = m(&src);
+        assert!(out.starts_with("a{b:c;a{b:c;"));
+        assert!(out.trim_end_matches('}').ends_with("b:c;a{b:c"));
+    }
+
+    #[test]
+    fn comment_in_selector() {
+        assert_eq!(m(".a/* c */.b{x:y}"), ".a.b{x:y}");
+        assert_eq!(m(".a /* c */ .b{x:y}"), ".a .b{x:y}");
+    }
+
+    #[test]
+    fn numbers_inside_identifiers_stay() {
+        assert_eq!(m("a{x:b1.0}"), "a{x:b1.0}");
+        assert_eq!(m("a{x:e1.05}"), "a{x:e1.05}");
+        assert_eq!(m("a{x:1.0.5}"), "a{x:1 .5}");
+    }
+
+    #[test]
+    fn custom_property_blocks_and_empty() {
+        assert_eq!(m("a{--z:{a:b};--e:;}"), "a{--z:{a:b};--e:}");
+        assert_eq!(m("--z:{a:b};--e:;"), "--z:{a:b};--e:;");
+    }
+
+    #[test]
+    fn hex_only_for_color_tokens() {
+        assert_eq!(m("a{x:foo#aabbcc}"), "a{x:foo#aabbcc}");
+        assert_eq!(m("a{x:foo#001}"), "a{x:foo#001}");
+        assert_eq!(m("a{x:#aabbcc}"), "a{x:#abc}");
     }
 }
