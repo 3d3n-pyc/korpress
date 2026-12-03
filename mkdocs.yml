@@ -1,0 +1,94 @@
+site_name: korpress
+site_description: A fast HTML, CSS and JS minifier for Python, written in Rust.
+site_url: https://3d3n-pyc.github.io/korpress/
+repo_url: https://github.com/3d3n-pyc/korpress
+repo_name: 3d3n-pyc/korpress
+edit_uri: edit/main/docs/
+copyright: MIT License
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.instant
+    - navigation.top
+    - navigation.footer
+    - content.code.copy
+    - search.suggest
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      toggle: {icon: material/weather-night, name: Dark mode}
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      toggle: {icon: material/weather-sunny, name: Light mode}
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc: {permalink: true}
+  - pymdownx.highlight
+  - pymdownx.superfences
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [python]
+          options:
+            show_root_heading: true
+            show_root_full_path: false
+            show_bases: false
+            show_source: false
+            members_order: source
+            filters: ["!^_"]
+            separate_signature: true
+            show_signature_annotations: true
+            signature_crossrefs: true
+            docstring_style: google
+  - llmstxt:
+      markdown_description: >
+        korpress is a fast HTML, CSS and JS minifier written in Rust, for
+        Python. It removes comments and whitespace and applies safe rewrites;
+        it never renames anything and never rewrites what the code means.
+        Functions: minify_html, minify_css, minify_js, minify, minify_file.
+        Python 3.10 to 3.14. Alpha, so install with `--pre`:
+        `pip install --pre korpress`. The API may still change.
+      full_output: llms-full.txt
+      sections:
+        Start:
+          - index.md: What korpress is, install, and a first example
+          - tutorial.md: Minify a small site step by step, for beginners
+          - cli.md: The korpress command line
+          - glossary.md: Plain-words definitions of the terms used in the guide
+        Guide:
+          - html.md: What the HTML minifier changes and leaves alone, and its options
+          - css.md: What the CSS minifier changes and leaves alone, and its options
+          - js.md: What the JavaScript minifier changes and leaves alone, and its options
+          - limits.md: What korpress does not do, errors and safety limits
+          - korvex.md: Minifying the assets of a Korvex app
+          - rust.md: Using the Rust core without Python
+        Reference:
+          - reference/*.md
+        Optional:
+          - ai.md: llms.txt and notes for AI assistants
+
+nav:
+  - Home: index.md
+  - Tutorial: tutorial.md
+  - Command line: cli.md
+  - Guide:
+      - HTML: html.md
+      - CSS: css.md
+      - JavaScript: js.md
+      - Limits and safety: limits.md
+  - With Korvex: korvex.md
+  - From Rust: rust.md
+  - Glossary: glossary.md
+  - For AI assistants: ai.md
+  - Reference: reference/korpress.md
+  - More:
+      - Changelog: https://github.com/3d3n-pyc/korpress/blob/main/CHANGELOG.md
