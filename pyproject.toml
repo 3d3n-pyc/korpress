@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "korpress"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "A fast HTML, CSS and JS minifier for Python, written in Rust."
 readme = "README.md"
 requires-python = ">=3.10"
