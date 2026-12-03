@@ -48,13 +48,6 @@ const BLOCK: &[&str] = &[
     "head",
     "body",
     "title",
-    "meta",
-    "link",
-    "base",
-    "style",
-    "script",
-    "noscript",
-    "template",
     "div",
     "p",
     "h1",
@@ -99,10 +92,8 @@ const BLOCK: &[&str] = &[
     "summary",
     "menu",
     "dialog",
-    "select",
     "option",
     "optgroup",
-    "datalist",
     "br",
     "hgroup",
     "search",
@@ -111,6 +102,15 @@ const BLOCK: &[&str] = &[
     "frameset",
     "frame",
     "noframes",
+    "listing",
+    "xmp",
+];
+
+/// Elements that are not rendered (or are inline-blocks): whitespace around
+/// them is collapsed as if they were not there.
+const TRANSPARENT: &[&str] = &[
+    "area", "base", "basefont", "datalist", "link", "meta", "noembed", "noscript", "param", "rp",
+    "script", "select", "source", "style", "template", "track",
 ];
 
 const VOID: &[&str] = &[
@@ -206,6 +206,8 @@ struct Minifier<'a> {
     foreign: usize,
     /// Depth of text-bearing svg elements.
     svg_text: usize,
+    /// Open elements carrying `xml:space="preserve"`, with their same-name nesting.
+    preserve: Vec<(String, usize)>,
 }
 
 impl<'a> Minifier<'a> {
@@ -222,6 +224,7 @@ impl<'a> Minifier<'a> {
             verbatim: 0,
             foreign: 0,
             svg_text: 0,
+            preserve: Vec::new(),
         }
     }
 
@@ -331,9 +334,7 @@ impl<'a> Minifier<'a> {
     fn comment(&mut self) {
         let n = self.b.len();
         let start = self.pos;
-        let end = self.src[start + 4..]
-            .find("-->")
-            .map_or(n, |k| start + 4 + k + 3);
+        let end = comment_end(&self.src[start + 4..]).map_or(n, |k| start + 4 + k);
         let all = &self.src[start..end];
         let inner = all.trim_start_matches("<!--");
         let conditional = inner.starts_with("[if")
@@ -464,7 +465,10 @@ impl<'a> Minifier<'a> {
         let in_foreign = self.foreign > 0;
         let is_block = !in_foreign && BLOCK.contains(&name_lc.as_str());
         let is_void = !in_foreign && VOID.contains(&name_lc.as_str());
-        self.before_tag(is_block);
+        let transparent = !in_foreign && TRANSPARENT.contains(&name_lc.as_str());
+        if !transparent {
+            self.before_tag(is_block);
+        }
 
         self.out.push('<');
         self.out.push_str(tag.name);
@@ -475,7 +479,10 @@ impl<'a> Minifier<'a> {
         } else {
             self.out.push('>');
         }
-        self.at_boundary = is_block;
+        if !transparent {
+            self.at_boundary = is_block;
+        }
+        self.start_preserve(&name_lc, &tag, is_void);
 
         let opens_foreign = !in_foreign && (name_lc == "svg" || name_lc == "math");
         if opens_foreign && !tag.self_closing {
@@ -490,14 +497,48 @@ impl<'a> Minifier<'a> {
             return;
         }
         match name_lc.as_str() {
-            "pre" => self.verbatim += 1,
-            "script" | "style" | "textarea" | "title" => self.raw_text(&name_lc, &tag),
+            "pre" | "listing" => self.verbatim += 1,
+            "script" | "style" | "textarea" | "title" | "xmp" => self.raw_text(&name_lc, &tag),
+            _ => {}
+        }
+    }
+
+    /// Tracks an element carrying `xml:space="preserve"`: its text is kept verbatim.
+    fn start_preserve(&mut self, name_lc: &str, tag: &Tag<'a>, is_void: bool) {
+        if tag.self_closing || is_void {
+            return;
+        }
+        if let Some(top) = self.preserve.last_mut().filter(|t| t.0 == name_lc) {
+            top.1 += 1;
+            return;
+        }
+        let preserved = tag.attrs.iter().any(|a| {
+            a.name.eq_ignore_ascii_case("xml:space")
+                && a.value.is_some_and(|v| v.trim() == "preserve")
+        });
+        if preserved {
+            self.preserve.push((name_lc.to_string(), 0));
+            self.verbatim += 1;
+        }
+    }
+
+    /// Closes the `xml:space="preserve"` scope that `name_lc` opened, if any.
+    fn end_preserve(&mut self, name_lc: &str) {
+        match self.preserve.last_mut() {
+            Some(top) if top.0 == name_lc && top.1 > 0 => top.1 -= 1,
+            Some(top) if top.0 == name_lc => {
+                self.preserve.pop();
+                self.verbatim = self.verbatim.saturating_sub(1);
+            }
             _ => {}
         }
     }
 
     /// Bookkeeping for an element opened inside svg/math.
     fn foreign_start(&mut self, name_lc: &str) {
+        if matches!(name_lc, "pre" | "listing" | "textarea" | "xmp") {
+            self.verbatim += 1;
+        }
         if SVG_TEXT.contains(&name_lc) {
             self.svg_text += 1;
         }
@@ -538,7 +579,12 @@ impl<'a> Minifier<'a> {
 
         let in_foreign = self.foreign > 0;
         let is_block = !in_foreign && BLOCK.contains(&name_lc.as_str());
+        let transparent = !in_foreign && TRANSPARENT.contains(&name_lc.as_str());
+        self.end_preserve(&name_lc);
         if in_foreign {
+            if matches!(name_lc.as_str(), "pre" | "listing" | "textarea" | "xmp") {
+                self.verbatim = self.verbatim.saturating_sub(1);
+            }
             if SVG_TEXT.contains(&name_lc.as_str()) {
                 self.svg_text = self.svg_text.saturating_sub(1);
             }
@@ -548,20 +594,25 @@ impl<'a> Minifier<'a> {
             if name_lc == "svg" || name_lc == "math" {
                 self.foreign -= 1;
             }
-        } else if name_lc == "pre" {
+        } else if name_lc == "pre" || name_lc == "listing" {
             self.verbatim = self.verbatim.saturating_sub(1);
         }
-        self.before_tag(is_block);
+        if !transparent {
+            self.before_tag(is_block);
+        }
         self.out.push_str("</");
         self.out.push_str(name);
         self.out.push('>');
-        self.at_boundary = is_block;
+        if !transparent {
+            self.at_boundary = is_block;
+        }
     }
 
     // -- raw text elements -------------------------------------------------
 
     fn raw_text(&mut self, name_lc: &str, tag: &Tag<'a>) {
         let n = self.b.len();
+        let (boundary, pending) = (self.at_boundary, self.pending_space);
         let close = find_close_tag(self.src, self.pos, name_lc).unwrap_or(n);
         let content = &self.src[self.pos..close];
         self.pos = close;
@@ -603,8 +654,12 @@ impl<'a> Minifier<'a> {
             Some(s) => self.out.push_str(&s),
             None => self.out.push_str(content),
         }
-        self.at_boundary = false;
-        self.pending_space = false;
+        if name_lc == "script" || name_lc == "style" {
+            (self.at_boundary, self.pending_space) = (boundary, pending);
+        } else {
+            self.at_boundary = false;
+            self.pending_space = false;
+        }
     }
 
     fn script(&self, content: &str) -> Option<String> {
@@ -659,11 +714,11 @@ impl<'a> Minifier<'a> {
                     s
                 }
                 "style" if self.opts.minify_css && !in_foreign => {
-                    let s = css::minify_declarations(raw);
+                    let s = css::minify_declarations(&decode_char_refs(raw));
                     if s.is_empty() {
                         continue;
                     }
-                    s
+                    s.replace('&', "&amp;")
                 }
                 "href" | "src" | "action" | "poster" | "cite" | "data" | "formaction" => raw
                     .trim_matches(|c: char| c.is_ascii() && is_ws(c as u8))
@@ -674,6 +729,64 @@ impl<'a> Minifier<'a> {
             self.out.push_str(a.name);
             self.out.push('=');
             push_attr_value(&mut self.out, &value, quote_all);
+        }
+    }
+}
+
+/// Index just after the `-->` (or `--!>`) that ends a comment whose body starts at `body`.
+fn comment_end(body: &str) -> Option<usize> {
+    if body.starts_with('>') {
+        return Some(1);
+    }
+    if body.starts_with("->") {
+        return Some(2);
+    }
+    let a = body.find("-->").map(|k| k + 3);
+    let b = body.find("--!>").map(|k| k + 4);
+    match (a, b) {
+        (Some(x), Some(y)) => Some(x.min(y)),
+        (x, y) => x.or(y),
+    }
+}
+
+/// Decodes the character references CSS cares about (`&amp;`, `&#39;`, `&#x27;`...).
+fn decode_char_refs(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let decoded = rest
+            .find(';')
+            .filter(|&k| k <= 10)
+            .and_then(|k| char_ref(&rest[1..k]).map(|c| (c, k + 1)));
+        if let Some((c, len)) = decoded {
+            out.push(c);
+            rest = &rest[len..];
+        } else {
+            out.push('&');
+            rest = &rest[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The character a reference body (between `&` and `;`) stands for.
+fn char_ref(name: &str) -> Option<char> {
+    match name {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        _ => {
+            let num = name.strip_prefix('#')?;
+            let code = match num.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                None => num.parse().ok()?,
+            };
+            char::from_u32(code).filter(|&c| c != '\0')
         }
     }
 }
@@ -973,5 +1086,76 @@ mod tests {
         ] {
             let _ = m(s);
         }
+    }
+
+    #[test]
+    fn non_rendering_tags_keep_separating_space() {
+        assert_eq!(
+            m("word <script>x</script> word2"),
+            "word<script>x</script> word2"
+        );
+        assert_eq!(m("a <style>b{c:d}</style> c"), "a<style>b{c:d}</style> c");
+        assert_eq!(
+            m("a <template>x</template> b"),
+            "a<template> x</template> b"
+        );
+        assert_eq!(m("a <meta charset=x> b"), "a<meta charset=x> b");
+        assert_eq!(
+            m("<div> <script>x</script> </div>"),
+            "<div><script>x</script></div>"
+        );
+    }
+
+    #[test]
+    fn comment_endings_follow_the_spec() {
+        assert_eq!(m("x<!-->hello<!-- y -->z"), "xhelloz");
+        assert_eq!(m("x<!--->hello<!-- y -->z"), "xhelloz");
+        assert_eq!(m("<!-- a --!> visible <!-- b -->"), "visible");
+    }
+
+    #[test]
+    fn style_attribute_entities() {
+        assert_eq!(
+            m("<p style=\"content:&apos;x&apos;\">a</p>"),
+            "<p style=\"content:'x'\">a</p>"
+        );
+        assert_eq!(
+            m("<p style=\"background:url(a?b=1&amp;c=2)\">a</p>"),
+            "<p style=\"background:url(a?b=1&amp;c=2)\">a</p>"
+        );
+    }
+
+    #[test]
+    fn whitespace_kept_in_preformatted_contexts() {
+        assert_eq!(
+            m("<svg><rect/><pre> a  b</pre>"),
+            "<svg><rect/><pre> a  b</pre>"
+        );
+        assert_eq!(
+            m("<svg><foreignObject><pre> a  b</pre></foreignObject></svg>"),
+            "<svg><foreignObject><pre> a  b</pre></foreignObject></svg>"
+        );
+        assert_eq!(
+            m("<svg><text xml:space=\"preserve\"><tspan> a  b </tspan>  c</text></svg>"),
+            "<svg><text xml:space=\"preserve\"><tspan> a  b </tspan>  c</text></svg>"
+        );
+        assert_eq!(m("<xmp> a  <b> </xmp>"), "<xmp> a  <b> </xmp>");
+        assert_eq!(m("<listing> a  b</listing>"), "<listing> a  b</listing>");
+    }
+
+    #[test]
+    fn safe_for_refuses_script_data_state_changes() {
+        assert_eq!(safe_for("a<!--b", "script"), None);
+        assert_eq!(safe_for("a</script>", "script"), None);
+        assert_eq!(safe_for("alert(1)", "script"), Some("alert(1)".to_string()));
+    }
+
+    #[test]
+    fn html_comment_in_script_gives_valid_output() {
+        // Expected once js.rs drops `<!--` comments: the minified body.
+        assert_eq!(
+            m("<script><!--\nalert(1)\n//--></script>"),
+            "<script>alert(1)</script>"
+        );
     }
 }
