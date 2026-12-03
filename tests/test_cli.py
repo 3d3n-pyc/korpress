@@ -121,8 +121,14 @@ def test_main_is_callable(capsys, tmp_path):
 
 
 def test_version():
+    """`--version` and `korpress.__version__` give the package's version, e.g. 0.1.0a1."""
+    from importlib.metadata import version
+
+    import korpress
+
+    assert korpress.__version__ == version("korpress")
     r = run("--version")
-    assert r.returncode == 0 and r.stdout.startswith("korpress 0.1.0")
+    assert r.returncode == 0 and r.stdout.strip() == f"korpress {version('korpress')}"
 
 
 def test_existing_tmp_name_is_kept(tmp_path):

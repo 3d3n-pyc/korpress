@@ -10,16 +10,19 @@ from __future__ import annotations
 import os
 import stat
 import tempfile
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Literal
 
 from ._korpress import (
     KorpressError,
-    __version__,
     minify_css,
     minify_html,
     minify_js,
 )
+
+__version__: str = version("korpress")
+"""The installed version, e.g. ``0.1.0a1`` (from the package metadata, not the Rust crate)."""
 
 __all__ = [
     "KorpressError",

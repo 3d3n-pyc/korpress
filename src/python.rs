@@ -160,6 +160,5 @@ fn _korpress(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(minify_css, m)?)?;
     m.add_function(wrap_pyfunction!(minify_js, m)?)?;
     m.add("KorpressError", m.py().get_type::<KorpressError>())?;
-    m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

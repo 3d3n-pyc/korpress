@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `korpress.__version__` and `korpress --version` give the package's version (`0.1.0a1`), not the Rust crate's (`0.1.0`).
+
 ## 0.1.0a1
 
 First alpha: HTML, CSS and JS minifiers, a Python API, a command line and a Rust core.
