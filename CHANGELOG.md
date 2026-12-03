@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.1.0a2
 
 ### Fixed
 
-- `korpress.__version__` and `korpress --version` give the package's version (`0.1.0a1`), not the Rust crate's (`0.1.0`).
+- `korpress.__version__` and `korpress --version` give the package's version (such as `0.1.0a2`), not the Rust crate's (`0.1.0`).
+
+### Changed
+
+- The Korvex page, the README and the agent skill recommend `korvex build` (Korvex 1.0.0rc9 or later) to minify and precompress static files for Korvex.
 
 ## 0.1.0a1
 
