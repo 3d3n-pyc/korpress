@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import os
+import stat
+import tempfile
 from pathlib import Path
 from typing import Any, Literal
 
@@ -78,6 +80,20 @@ def minify(src: str, kind: Kind, **options: Any) -> str:
     return func(src, **options)
 
 
+def _write_atomic(dest: Path, data: bytes, mode: int) -> None:
+    """Writes ``data`` to ``dest`` through a fresh private temp file, with ``mode``."""
+    fd, name = tempfile.mkstemp(dir=dest.parent, prefix=dest.name + ".", suffix=".korpress-tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.chmod(name, mode)
+        os.replace(name, dest)
+    except BaseException:
+        if os.path.lexists(name):
+            os.unlink(name)
+        raise
+
+
 def minify_file(
     path: PathLike,
     out: PathLike | None = None,
@@ -96,8 +112,11 @@ def minify_file(
 
     Returns ``(size_before, size_after)``, both in bytes.
 
-    The result is written to a temporary file first and then moved into place,
-    so a failure never truncates or corrupts the destination.
+    The result is written to a new temporary file in the destination folder
+    and then moved into place, so a failure never truncates or corrupts the
+    destination. The new file keeps the permissions of the file it replaces
+    (or of ``path`` for a new destination). If the destination is a symlink,
+    its target is replaced and the symlink stays.
     """
     src_path = Path(path)
     kind = kind or kind_of(src_path)
@@ -107,12 +126,9 @@ def minify_file(
     result = minify(raw.decode("utf-8-sig"), kind, **options)
     data = result.encode("utf-8")
     dest = Path(out) if out is not None else src_path
+    if dest.is_symlink():
+        dest = dest.resolve()
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_name(dest.name + ".korpress-tmp")
-    try:
-        tmp.write_bytes(data)
-        os.replace(tmp, dest)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
+    mode = stat.S_IMODE((dest if dest.exists() else src_path).stat().st_mode)
+    _write_atomic(dest, data, mode)
     return len(raw), len(data)

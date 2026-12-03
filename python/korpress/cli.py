@@ -11,7 +11,7 @@ import sys
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
-from . import KorpressError, __version__, kind_of, minify, minify_file
+from . import Kind, KorpressError, __version__, kind_of, minify, minify_file
 
 _SKIP_DIRS = {"node_modules", "__pycache__"}
 
@@ -95,6 +95,11 @@ def _walk(root: Path) -> Iterator[Path]:
             yield p
 
 
+def _escapes(path: Path, root: Path) -> bool:
+    """Tells whether ``path`` is a symlink pointing outside the folder ``root``."""
+    return path.is_symlink() and not path.resolve().is_relative_to(root.resolve())
+
+
 def _is_min(path: Path) -> bool:
     """Tells whether the file name has ``.min.`` in it, meaning it is already minified."""
     return ".min." in path.name
@@ -104,6 +109,32 @@ def _fmt(before: int, after: int) -> str:
     """Formats a size change like ``1 000 -> 800 B (-20.0%)``."""
     pct = 100 * (1 - after / before) if before else 0.0
     return f"{before:,} -> {after:,} B ({-pct:+.1f}%)".replace(",", " ")
+
+
+def _why(e: Exception) -> str:
+    """Gives a short one-line reason for an error."""
+    if isinstance(e, OSError) and e.strerror:
+        return e.strerror
+    return str(e).replace("\n", " ")
+
+
+def _copy_plain(src: Path, dest: Path, root: Path) -> None:
+    """Copies a non-minified file, skipping symlinks that leave the input folder."""
+    if _escapes(src, root):
+        print(f"korpress: {src}: skipped, symlink points outside {root}", file=sys.stderr)
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dest)
+
+
+def _one(args: argparse.Namespace, src: Path, dest: Path | None, kind: Kind) -> tuple[int, int]:
+    """Minifies one file to ``dest`` (or stdout when ``dest`` is None) and returns its sizes."""
+    if dest is not None:
+        return minify_file(src, dest, kind=kind, **_options(args, kind))
+    text = src.read_bytes().decode("utf-8-sig")
+    result = minify(text, kind, **_options(args, kind))
+    sys.stdout.write(result)
+    return len(text.encode("utf-8")), len(result.encode("utf-8"))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -131,9 +162,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error("several files or a directory need --output or --in-place")
         if out and out.exists() and not out.is_dir():
             parser.error("--output must be a directory here")
-    to_stdout = out is None and not args.in_place
 
-    jobs: list[tuple] = []  # (source, destination or None, kind or None, copy)
+    jobs: list[tuple] = []  # (source, destination or None, kind or None, copy, root)
     for p in inputs:
         if p.is_dir():
             if out is not None and out.resolve() == p.resolve():
@@ -141,7 +171,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             for f in _walk(p):
                 dest = (out / f.relative_to(p)) if out else f
                 k = None if _is_min(f) else (args.type or kind_of(f))
-                jobs.append((f, dest, k, out is not None and args.copy))
+                jobs.append((f, dest, k, out is not None and args.copy, p))
         else:
             if out is not None:
                 dest = out / p.name if (out.is_dir() or str(args.output).endswith(("/", "\\"))) else out
@@ -150,31 +180,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             k = args.type or kind_of(p)
             if k is None:
                 parser.error(f"cannot guess the type of {p}, use --type")
-            jobs.append((p, dest, k, False))
+            jobs.append((p, dest, k, False, None))
 
     failures = total_before = total_after = done = 0
-    for src, dest, kind, copy in jobs:
-        if kind is None:
-            if copy and dest is not None:
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, dest)
-            continue
+    for src, dest, kind, copy, root in jobs:
         try:
-            if dest is None:
-                text = src.read_bytes().decode("utf-8-sig")
-                result = minify(text, kind, **_options(args, kind))
-                sys.stdout.write(result)
-                before, after = len(text.encode("utf-8")), len(result.encode("utf-8"))
-            else:
-                before, after = minify_file(src, dest, kind=kind, **_options(args, kind))
-        except (KorpressError, UnicodeDecodeError) as e:
+            if kind is None:
+                if copy and dest is not None:
+                    _copy_plain(src, dest, root)
+                continue
+            before, after = _one(args, src, dest, kind)
+        except (KorpressError, OSError, UnicodeDecodeError) as e:
             failures += 1
-            print(f"korpress: {src}: {e}", file=sys.stderr)
+            print(f"korpress: {src}: {_why(e)}", file=sys.stderr)
             continue
         done += 1
         total_before += before
         total_after += after
-        if not args.quiet and not to_stdout:
+        if not args.quiet and dest is not None:
             print(f"{src}: {_fmt(before, after)}", file=sys.stderr)
     if not args.quiet and done > 1:
         print(f"total: {done} files, {_fmt(total_before, total_after)}", file=sys.stderr)
@@ -185,15 +208,15 @@ def _stdin(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     """Minifies text read from stdin and writes it to ``--output`` or stdout."""
     if not args.type:
         parser.error("reading stdin needs --type html|css|js")
-    text = sys.stdin.buffer.read().decode("utf-8-sig")
     try:
+        text = sys.stdin.buffer.read().decode("utf-8-sig")
         result = minify(text, args.type, **_options(args, args.type))
-    except KorpressError as e:
-        print(f"korpress: <stdin>: {e}", file=sys.stderr)
+        if args.output:
+            Path(args.output).write_text(result, encoding="utf-8")
+    except (KorpressError, OSError, UnicodeDecodeError) as e:
+        print(f"korpress: <stdin>: {_why(e)}", file=sys.stderr)
         return 1
-    if args.output:
-        Path(args.output).write_text(result, encoding="utf-8")
-    else:
+    if not args.output:
         sys.stdout.write(result)
     return 0
 

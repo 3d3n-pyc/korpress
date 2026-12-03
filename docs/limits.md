@@ -98,26 +98,26 @@ If you find a file where the output differs, the smallest input that shows it is
 
 ## File safety of the command line
 
-This describes what the CLI does today, from `korpress/cli.py` and `minify_file` in `korpress/__init__.py`. The symlink, mode and temporary-file behavior below was checked by running the CLI on Linux.
+This describes what the CLI does today, from `korpress/cli.py` and `minify_file` in `korpress/__init__.py`. The behavior below is covered by `tests/test_cli.py` and was checked on Linux.
 
 **Reading.** Each file is read fully, decoded as UTF-8 (a BOM is removed), and minified in memory. If that fails, nothing is written and the file stays as it was.
 
-**Writing a file** (`-o file`, `-o dir/`, or `--in-place`). The result is written to a temporary file in the same folder, named like the target with `.korpress-tmp` added (`app.js.korpress-tmp`). Then `os.replace` moves it onto the target in one step, so a failure of the minifier never leaves the target half written. Missing folders in the output path are created.
+**Writing a file** (`-o file`, `-o dir/`, or `--in-place`). The result is written to a new temporary file in the same folder (`app.js.<random>.korpress-tmp`), created exclusively with an unpredictable name. Then `os.replace` moves it onto the target in one step, so a failure never leaves the target half written, and the temporary file is removed on any error. An existing `*.korpress-tmp` file is never touched. Missing folders in the output path are created.
 
 What that means in practice, in-place mode included:
 
-- **Symlinks are replaced, not followed.** If `site/link.js` is a symlink to `real/app.js`, `korpress --in-place site/link.js` reads the target, then replaces the symlink itself with a regular file holding the minified code. `real/app.js` is not changed. Give the real path if you want the real file minified.
-- **The result is a new file.** It gets the default mode from your umask (`644` in the test), not the mode of the old file: a `600` file became `644`. Hard links to the old file no longer point at the result. Extended attributes and other metadata are not copied.
-- **The temporary name is fixed.** Two korpress processes that write the same target at the same time use the same temporary file and can step on each other. Do not do that.
-- **A file with the temporary name is overwritten.** If `app.js.korpress-tmp` already exists, korpress writes over it and moves it onto the target. In the test, a file `plain.js.korpress-tmp` holding `precious` was gone after `--in-place site/plain.js`.
-- **A stale temporary file can stay** if the process is killed between the write and the move. It is an extra file you can delete. korpress does not look for old ones.
-- **In a folder, one bad file does not stop the others.** Files already done stay done. Failed files are untouched, and the exit code is 1. There is no rollback of the files that succeeded.
+- **Symlinks are kept.** If `site/link.js` is a symlink to `real/app.js`, `korpress --in-place site/link.js` minifies `real/app.js` and `link.js` stays a symlink. The same goes for a symlink given as `-o` target.
+- **The mode is kept.** The new file gets the mode of the file it replaces (`750` stays `750`, `600` stays `600`), or the mode of the source when the destination is new. Hard links to the old file no longer point at the result. Extended attributes and other metadata are not copied.
+- **Two processes can write the same target** without sharing a temporary file. The last one to finish wins.
+- **A stale temporary file can stay** only if the process is killed between the write and the move. It is an extra file you can delete.
+- **In a folder, one bad file does not stop the others.** An unreadable file or a minifier error is reported on stderr as one line (`korpress: path: reason`), the other files are still done, and the exit code is 1. There is no rollback of the files that succeeded.
+- **`--copy` and symlinks.** A non-minified file that is a symlink pointing outside the input folder is skipped with a warning, not copied. Symlinks that stay inside the folder are copied as files.
 - **Skipped files.** In a folder run, names with `.min.`, hidden folders and `node_modules` are skipped. Without `--copy`, skipped files are not copied into `-o dir/`.
 
 Other cases:
 
 - **One file and no `-o`** prints on the screen and writes nothing to disk.
-- **stdin with `-o file`** writes the file directly with `Path.write_text`, not through a temporary file. The text is already minified at that point, so only a crash during the write itself could leave a short file.
+- **stdin with `-o file`** writes the file directly with `Path.write_text`, not through a temporary file. A bad `-o` (a folder, say) gives a one-line error and exit code 1.
 - **No backup is made.** `--in-place` overwrites the original. Use version control, or `-o`.
 
 **Next:** [Glossary](glossary.md)
