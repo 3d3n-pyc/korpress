@@ -69,11 +69,11 @@ def test_same_output(name, tmp_path):
     src = SCRIPTS[name]
     minified = korpress.minify_js(src)
     assert len(minified) < len(src)
+    assert NODE is not None  # the module is skipped without node
     (tmp_path / "a.js").write_text(src)
     (tmp_path / "b.js").write_text(minified)
     outs = [
-        subprocess.run([NODE, str(tmp_path / f)], capture_output=True, text=True, timeout=20)
-        for f in ("a.js", "b.js")
+        subprocess.run([NODE, str(tmp_path / f)], capture_output=True, text=True, timeout=20) for f in ("a.js", "b.js")
     ]
     assert outs[0].returncode == 0, outs[0].stderr
     assert outs[1].returncode == 0, outs[1].stderr + "\n" + minified

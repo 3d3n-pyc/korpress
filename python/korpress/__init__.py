@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, Literal, Optional, Union
+from typing import Any, Literal
 
 from ._korpress import (
     KorpressError,
@@ -31,9 +31,9 @@ __all__ = [
 ]
 
 Kind = Literal["html", "css", "js"]
-PathLike = Union[str, "os.PathLike[str]"]
+PathLike = str | os.PathLike[str]
 
-_EXTENSIONS: "dict[str, Kind]" = {
+_EXTENSIONS: dict[str, Kind] = {
     ".html": "html",
     ".htm": "html",
     ".css": "css",
@@ -45,16 +45,31 @@ _EXTENSIONS: "dict[str, Kind]" = {
 _FUNCTIONS = {"html": minify_html, "css": minify_css, "js": minify_js}
 
 
-def kind_of(path: PathLike) -> Optional[Kind]:
-    """Returns ``"html"``, ``"css"`` or ``"js"`` from a file name, or ``None``."""
+def kind_of(path: PathLike) -> Kind | None:
+    """Guesses the kind of a file from its extension.
+
+    Returns ``"html"`` (``.html``, ``.htm``), ``"css"`` (``.css``) or ``"js"``
+    (``.js``, ``.mjs``, ``.cjs``). The match ignores case. Returns ``None`` for
+    any other extension. The file does not need to exist.
+
+    >>> kind_of("site/app.MJS")
+    'js'
+    >>> kind_of("notes.txt") is None
+    True
+    """
     return _EXTENSIONS.get(Path(path).suffix.lower())
 
 
 def minify(src: str, kind: Kind, **options: Any) -> str:
-    """Minifies ``src`` as ``kind`` (``"html"``, ``"css"`` or ``"js"``).
+    """Minifies a string of source code and returns the smaller string.
 
-    Keyword options are those of :func:`minify_html`, :func:`minify_css` and
-    :func:`minify_js`.
+    ``kind`` says what the code is: ``"html"``, ``"css"`` or ``"js"``. Any
+    other value raises ``ValueError``. Extra keyword options are passed to
+    :func:`minify_html`, :func:`minify_css` or :func:`minify_js`, so see those
+    for what each kind accepts. Invalid source raises :class:`KorpressError`.
+
+    >>> minify("a { color : red ; }", "css")
+    'a{color:red}'
     """
     try:
         func = _FUNCTIONS[kind]
@@ -65,16 +80,24 @@ def minify(src: str, kind: Kind, **options: Any) -> str:
 
 def minify_file(
     path: PathLike,
-    out: Optional[PathLike] = None,
+    out: PathLike | None = None,
     *,
-    kind: Optional[Kind] = None,
+    kind: Kind | None = None,
     **options: Any,
-) -> "tuple[int, int]":
-    """Minifies a file (UTF-8) and writes the result to ``out``.
+) -> tuple[int, int]:
+    """Minifies a UTF-8 file and writes the result to disk.
 
-    ``out`` defaults to the file itself. The kind comes from the extension
-    unless given. Returns ``(size_before, size_after)`` in bytes. The output is
-    written to a temporary file first, so a failure never truncates anything.
+    ``path`` is the file to read. ``out`` is where to write the result. If you
+    leave it out, the file is overwritten in place. Missing folders in ``out``
+    are created. ``kind`` (``"html"``, ``"css"`` or ``"js"``) is guessed from
+    the extension with :func:`kind_of` unless you give it. If it cannot be
+    guessed, ``ValueError`` is raised. Extra keyword options go to the
+    minifier of that kind, as in :func:`minify`.
+
+    Returns ``(size_before, size_after)``, both in bytes.
+
+    The result is written to a temporary file first and then moved into place,
+    so a failure never truncates or corrupts the destination.
     """
     src_path = Path(path)
     kind = kind or kind_of(src_path)

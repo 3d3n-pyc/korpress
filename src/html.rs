@@ -12,6 +12,7 @@ use crate::{css, js};
 
 /// Options for [`minify`].
 #[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)] // independent user-facing switches
 pub struct Options {
     /// Collapse and drop insignificant whitespace in text. Default: `true`.
     pub collapse_whitespace: bool,
@@ -35,6 +36,7 @@ impl Default for Options {
 }
 
 /// Minifies an HTML document or fragment.
+#[must_use]
 pub fn minify(src: &str, opts: &Options) -> String {
     let mut m = Minifier::new(src, opts);
     m.run();
@@ -362,80 +364,83 @@ impl<'a> Minifier<'a> {
 
     fn parse_start_tag(&self, at: usize) -> Tag<'a> {
         let src = self.src;
-        let b = self.b;
-        let n = b.len();
-        let mut i = at + 1;
-        let name_start = i;
-        while i < n
-            && !is_ws(b[i])
-            && b[i] != b'>'
-            && !(b[i] == b'/' && i + 1 < n && b[i + 1] == b'>')
+        let bytes = self.b;
+        let len = bytes.len();
+        let mut cur = at + 1;
+        let name_start = cur;
+        while cur < len
+            && !is_ws(bytes[cur])
+            && bytes[cur] != b'>'
+            && !(bytes[cur] == b'/' && cur + 1 < len && bytes[cur + 1] == b'>')
         {
-            i += 1;
+            cur += 1;
         }
-        let name = &src[name_start..i];
+        let name = &src[name_start..cur];
         let mut attrs = Vec::new();
         let mut self_closing = false;
         loop {
-            while i < n && (is_ws(b[i]) || (b[i] == b'/' && !(i + 1 < n && b[i + 1] == b'>'))) {
-                i += 1;
-            }
-            if i >= n {
-                break;
-            }
-            if b[i] == b'>' {
-                i += 1;
-                break;
-            }
-            if b[i] == b'/' {
-                self_closing = true;
-                i += 2;
-                break;
-            }
-            let a_start = i;
-            // A leading `=` belongs to the name, like in the HTML spec.
-            i += 1;
-            while i < n
-                && !is_ws(b[i])
-                && b[i] != b'='
-                && b[i] != b'>'
-                && !(b[i] == b'/' && i + 1 < n && b[i + 1] == b'>')
+            while cur < len
+                && (is_ws(bytes[cur])
+                    || (bytes[cur] == b'/' && !(cur + 1 < len && bytes[cur + 1] == b'>')))
             {
-                i += 1;
+                cur += 1;
             }
-            let aname = &src[a_start..i];
-            let mut j = i;
-            while j < n && is_ws(b[j]) {
-                j += 1;
+            if cur >= len {
+                break;
             }
-            if j < n && b[j] == b'=' {
-                j += 1;
-                while j < n && is_ws(b[j]) {
-                    j += 1;
+            if bytes[cur] == b'>' {
+                cur += 1;
+                break;
+            }
+            if bytes[cur] == b'/' {
+                self_closing = true;
+                cur += 2;
+                break;
+            }
+            let a_start = cur;
+            // A leading `=` belongs to the name, like in the HTML spec.
+            cur += 1;
+            while cur < len
+                && !is_ws(bytes[cur])
+                && bytes[cur] != b'='
+                && bytes[cur] != b'>'
+                && !(bytes[cur] == b'/' && cur + 1 < len && bytes[cur + 1] == b'>')
+            {
+                cur += 1;
+            }
+            let aname = &src[a_start..cur];
+            let mut look = cur;
+            while look < len && is_ws(bytes[look]) {
+                look += 1;
+            }
+            if look < len && bytes[look] == b'=' {
+                look += 1;
+                while look < len && is_ws(bytes[look]) {
+                    look += 1;
                 }
-                if j < n && (b[j] == b'"' || b[j] == b'\'') {
-                    let q = b[j];
-                    let vs = j + 1;
-                    let mut e = vs;
-                    while e < n && b[e] != q {
-                        e += 1;
+                if look < len && (bytes[look] == b'"' || bytes[look] == b'\'') {
+                    let quote = bytes[look];
+                    let val_start = look + 1;
+                    let mut val_end = val_start;
+                    while val_end < len && bytes[val_end] != quote {
+                        val_end += 1;
                     }
                     attrs.push(Attr {
                         name: aname,
-                        value: Some(&src[vs..e]),
+                        value: Some(&src[val_start..val_end]),
                     });
-                    i = (e + 1).min(n);
+                    cur = (val_end + 1).min(len);
                 } else {
-                    let vs = j;
-                    let mut e = vs;
-                    while e < n && !is_ws(b[e]) && b[e] != b'>' {
-                        e += 1;
+                    let val_start = look;
+                    let mut val_end = val_start;
+                    while val_end < len && !is_ws(bytes[val_end]) && bytes[val_end] != b'>' {
+                        val_end += 1;
                     }
                     attrs.push(Attr {
                         name: aname,
-                        value: Some(&src[vs..e]),
+                        value: Some(&src[val_start..val_end]),
                     });
-                    i = e;
+                    cur = val_end;
                 }
             } else {
                 attrs.push(Attr {
@@ -448,7 +453,7 @@ impl<'a> Minifier<'a> {
             name,
             attrs,
             self_closing,
-            end: i,
+            end: cur,
         }
     }
 
@@ -578,7 +583,7 @@ impl<'a> Minifier<'a> {
                 _ => None,
             },
             "style" => match type_attr.as_deref() {
-                None | Some("") | Some("text/css") if self.opts.minify_css => {
+                None | Some("" | "text/css") if self.opts.minify_css => {
                     let out = css::minify(content);
                     safe_for(&out, "style")
                 }
@@ -897,7 +902,9 @@ mod tests {
     #[test]
     fn json_scripts() {
         assert_eq!(
-            m("<script type=\"application/ld+json\">\n{ \"a\" : [ 1 , 2 ] ,\n \"b\" : \"x  y\" }\n</script>"),
+            m(
+                "<script type=\"application/ld+json\">\n{ \"a\" : [ 1 , 2 ] ,\n \"b\" : \"x  y\" }\n</script>"
+            ),
             "<script type=application/ld+json>{\"a\":[1,2],\"b\":\"x  y\"}</script>"
         );
     }

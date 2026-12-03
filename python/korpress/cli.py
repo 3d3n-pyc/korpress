@@ -1,39 +1,79 @@
-"""Command line interface: ``korpress FILE_OR_DIR... [-o OUT]``."""
+"""The ``korpress`` command line tool.
+
+Run ``korpress --help`` for usage. The entry point is :func:`main`.
+"""
 
 from __future__ import annotations
 
 import argparse
 import shutil
 import sys
+from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Iterator, List, Optional, Sequence
 
 from . import KorpressError, __version__, kind_of, minify, minify_file
 
 _SKIP_DIRS = {"node_modules", "__pycache__"}
 
 
+_DESCRIPTION = """\
+Make HTML, CSS and JavaScript files smaller.
+
+korpress removes spaces, comments and other bytes the browser does not need.
+The type of each file comes from its extension (.html, .css, .js). Files with
+.min. in their name (like app.min.js) are skipped when found in a folder.
+Giving one file prints the result on screen. Giving several files or a folder
+needs --output or --in-place. Sizes are printed on stderr unless you use -q.
+"""
+
+_EPILOG = """\
+examples:
+  korpress style.css                    print the minified file on screen
+  korpress style.css -o style.min.css   write the result to a new file
+  korpress page.html --in-place         overwrite page.html
+  korpress src/ -o dist/ --copy         minify a folder into dist/, and copy
+                                        the other files (images...) as is
+  cat app.js | korpress -t js           read stdin, write stdout
+
+exit code: 0 on success, 1 if a file failed to minify, 2 for a usage error.
+"""
+
+
 def _parser() -> argparse.ArgumentParser:
+    """Builds the argument parser, with its help text and all the options."""
     p = argparse.ArgumentParser(
         prog="korpress",
-        description="Minify HTML, CSS and JS files.",
-        epilog="With no PATH, reads stdin (needs --type) and writes stdout.",
+        description=_DESCRIPTION,
+        epilog=_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    p.add_argument("paths", nargs="*", metavar="PATH", help="files or directories")
-    p.add_argument("-o", "--output", metavar="OUT", help="output file or directory")
-    p.add_argument("-i", "--in-place", action="store_true", help="overwrite the input files")
-    p.add_argument("-t", "--type", choices=["html", "css", "js"], help="force the type (needed for stdin)")
-    p.add_argument("--copy", action="store_true", help="copy the other files of a directory to --output")
-    p.add_argument("--no-css", action="store_true", help="HTML: leave <style> and style='' alone")
-    p.add_argument("--no-js", action="store_true", help="HTML: leave <script> alone")
-    p.add_argument("--keep-comments", action="store_true", help="HTML: keep comments")
-    p.add_argument("--strip-license", action="store_true", help="CSS/JS: drop /*! ... */ comments")
-    p.add_argument("-q", "--quiet", action="store_true", help="no statistics")
-    p.add_argument("--version", action="version", version=f"korpress {__version__}")
+    p.add_argument("paths", nargs="*", metavar="PATH", help="files or folders to minify; with none, read stdin")
+    p.add_argument("-o", "--output", metavar="OUT", help="where to write: a file, or a folder for several inputs")
+    p.add_argument("-i", "--in-place", action="store_true", help="overwrite the input files with the minified result")
+    p.add_argument(
+        "-t",
+        "--type",
+        choices=["html", "css", "js"],
+        help="force the type instead of guessing it from the extension (required for stdin)",
+    )
+    p.add_argument(
+        "--copy",
+        action="store_true",
+        help="with a folder and --output, also copy the files that are not minified (images...)",
+    )
+    p.add_argument("--no-css", action="store_true", help='HTML: do not minify <style> blocks and style="" attributes')
+    p.add_argument("--no-js", action="store_true", help="HTML: do not minify <script> blocks")
+    p.add_argument("--keep-comments", action="store_true", help="HTML: keep <!-- comments -->")
+    p.add_argument(
+        "--strip-license", action="store_true", help="CSS/JS: also drop /*! ... */ license comments (kept by default)"
+    )
+    p.add_argument("-q", "--quiet", action="store_true", help="do not print file sizes")
+    p.add_argument("--version", action="version", version=f"korpress {__version__}", help="show the version and exit")
     return p
 
 
 def _options(args: argparse.Namespace, kind: str) -> dict:
+    """Turns the command line flags into the keyword options for one kind of file."""
     if kind == "html":
         return {
             "minify_css": not args.no_css,
@@ -46,6 +86,7 @@ def _options(args: argparse.Namespace, kind: str) -> dict:
 
 
 def _walk(root: Path) -> Iterator[Path]:
+    """Yields every file under ``root`` in sorted order, skipping hidden and dependency folders."""
     for p in sorted(root.rglob("*")):
         rel = p.relative_to(root).parts[:-1]
         if any(part.startswith(".") or part in _SKIP_DIRS for part in rel):
@@ -55,15 +96,22 @@ def _walk(root: Path) -> Iterator[Path]:
 
 
 def _is_min(path: Path) -> bool:
+    """Tells whether the file name has ``.min.`` in it, meaning it is already minified."""
     return ".min." in path.name
 
 
 def _fmt(before: int, after: int) -> str:
+    """Formats a size change like ``1 000 -> 800 B (-20.0%)``."""
     pct = 100 * (1 - after / before) if before else 0.0
     return f"{before:,} -> {after:,} B ({-pct:+.1f}%)".replace(",", " ")
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
+    """Runs the command line tool and returns the exit code.
+
+    ``argv`` is the list of arguments (without the program name). It defaults
+    to ``sys.argv[1:]``. Returns 0 on success and 1 if any file failed. Wrong
+    usage exits with code 2 and a message."""
     parser = _parser()
     args = parser.parse_args(argv)
 
@@ -85,7 +133,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             parser.error("--output must be a directory here")
     to_stdout = out is None and not args.in_place
 
-    jobs: List[tuple] = []  # (source, destination or None, kind or None, copy)
+    jobs: list[tuple] = []  # (source, destination or None, kind or None, copy)
     for p in inputs:
         if p.is_dir():
             if out is not None and out.resolve() == p.resolve():
@@ -134,6 +182,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 
 def _stdin(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    """Minifies text read from stdin and writes it to ``--output`` or stdout."""
     if not args.type:
         parser.error("reading stdin needs --type html|css|js")
     text = sys.stdin.buffer.read().decode("utf-8-sig")
