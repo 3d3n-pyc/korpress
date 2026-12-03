@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new push to a pull request stops the run of the one before.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: Lint, types and Rust tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+
+      - name: Rust formatting
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --features python -- -D warnings
+
+      - name: Rust tests
+        run: cargo test
+
+      - name: Install
+        run: uv sync --locked
+
+      - name: Ruff
+        run: uv run --no-sync ruff check --output-format=github .
+
+      - name: Python formatting
+        run: uv run --no-sync ruff format --check .
+
+      - name: Pyright
+        run: uv run --no-sync pyright
+
+  test:
+    # Python 3.14t is the free-threaded build. -W error::RuntimeWarning fails
+    # the run if any module turns the GIL back on, which would undo the point.
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.14t"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+
+      - name: Install Node.js (for tests/test_node.py)
+        uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+
+      - name: Install dependencies
+        run: uv sync --locked --no-install-project --python ${{ matrix.python }}
+
+      - name: Build and install
+        run: uv run --no-sync maturin develop --release --uv
+
+      - name: Tests
+        if: matrix.python != '3.14t'
+        run: uv run --no-sync pytest
+
+      - name: Tests (free-threaded)
+        if: matrix.python == '3.14t'
+        run: uv run --no-sync python -m pytest -W error::RuntimeWarning
