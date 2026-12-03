@@ -12,3 +12,4 @@ node_modules/
 tests/corpus/package-lock.json
 *.min.tmp
 *.korpress-tmp
+/site
