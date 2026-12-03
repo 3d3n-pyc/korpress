@@ -1,0 +1,40 @@
+[build-system]
+requires = ["maturin>=1.5,<2"]
+build-backend = "maturin"
+
+[project]
+name = "korpress"
+version = "0.1.0"
+description = "A fast HTML, CSS and JS minifier for Python, written in Rust."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "3d3n-pyc" }]
+keywords = ["minifier", "minify", "html", "css", "javascript", "rust"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Topic :: Internet :: WWW/HTTP",
+    "Topic :: Software Development :: Build Tools",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Repository = "https://github.com/3d3n-pyc/korpress"
+
+[project.scripts]
+korpress = "korpress.cli:main"
+
+[dependency-groups]
+dev = ["maturin>=1.5,<2", "pytest>=8"]
+
+[tool.maturin]
+python-source = "python"
+module-name = "korpress._korpress"
+features = ["python"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

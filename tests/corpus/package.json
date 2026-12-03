@@ -1,0 +1,10 @@
+{
+  "name": "korpress-corpus-checks",
+  "private": true,
+  "description": "Differential checks used to validate korpress on real-world files",
+  "dependencies": {
+    "acorn": "^8.12.0",
+    "csso": "^5.0.5",
+    "parse5": "^7.1.2"
+  }
+}

@@ -1,0 +1,14 @@
+/target
+/.venv
+__pycache__/
+*.py[cod]
+*.so
+*.pyd
+*.egg-info/
+/dist
+/build
+.pytest_cache/
+node_modules/
+tests/corpus/package-lock.json
+*.min.tmp
+*.korpress-tmp

@@ -1,0 +1,29 @@
+[package]
+name = "korpress"
+version = "0.1.0"
+edition = "2021"
+description = "A fast HTML, CSS and JS minifier written in Rust, with a Python bridge."
+license = "MIT"
+repository = "https://github.com/3d3n-pyc/korpress"
+readme = "README.md"
+keywords = ["minifier", "html", "css", "javascript", "python"]
+categories = ["web-programming", "compression"]
+
+[lib]
+# The cdylib is the Python extension (`korpress._korpress`), the rlib lets
+# `cargo test` and Rust users consume the core without any Python.
+name = "_korpress"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+python = ["dep:pyo3"]
+
+[dependencies]
+pyo3 = { version = "0.30", optional = true, features = ["extension-module", "abi3-py39"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
