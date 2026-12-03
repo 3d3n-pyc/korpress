@@ -95,6 +95,7 @@ If you find a file where the output differs, the smallest input that shows it is
 - **JavaScript is smaller, not smallest.** No renaming and no dead code removal, so expect less than terser or esbuild. The README measured 22 % on a mix of many already-minified files.
 - **Function text.** `fn.toString()` gives the minified source.
 - **Not supported.** JSX, TypeScript and Flow syntax, CSS rule merging, HTML optional-tag omission.
+- **`yield` and `await` as variable names.** In an old non-strict script, `var yield = 4; a = yield / 2 / 1` is read as if `yield` started a regular expression. Telling the two apart needs scope tracking, which korpress does not do. Rename such variables, or leave the file unminified.
 
 ## File safety of the command line
 
