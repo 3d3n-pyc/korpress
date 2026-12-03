@@ -1,13 +1,13 @@
 [build-system]
-requires = ["maturin>=1.5,<2"]
+requires = ["maturin>=1.9.4,<2.0"]
 build-backend = "maturin"
 
 [project]
 name = "korpress"
-version = "0.1.0"
+version = "0.1.0a1"
 description = "A fast HTML, CSS and JS minifier for Python, written in Rust."
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "3d3n-pyc" }]
@@ -16,6 +16,13 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: Implementation :: CPython",
     "Programming Language :: Rust",
     "Topic :: Internet :: WWW/HTTP",
     "Topic :: Software Development :: Build Tools",
@@ -24,12 +31,25 @@ classifiers = [
 
 [project.urls]
 Repository = "https://github.com/3d3n-pyc/korpress"
+Documentation = "https://3d3n-pyc.github.io/korpress/"
+Changelog = "https://github.com/3d3n-pyc/korpress/blob/main/CHANGELOG.md"
 
 [project.scripts]
 korpress = "korpress.cli:main"
 
 [dependency-groups]
-dev = ["maturin>=1.5,<2", "pytest>=8"]
+dev = [
+    "maturin>=1.9.4,<2.0",
+    "pyright>=1.1.400",
+    "pytest>=8.4.2",
+    "ruff>=0.14",
+]
+# The documentation site: `uv run --group docs mkdocs build --strict`.
+docs = [
+    "mkdocs-material>=9.7.7",
+    "mkdocstrings[python]>=0.30.1",
+    "mkdocs-llmstxt>=0.5.1; python_version >= '3.11'",
+]
 
 [tool.maturin]
 python-source = "python"
@@ -38,3 +58,26 @@ features = ["python"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.format]
+exclude = ["*.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+ignore = [
+    "E501",   # the formatter wraps code; a long string or comment can stay
+    "UP007",
+    "UP045",
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["korpress"]
+
+[tool.pyright]
+include = ["python/korpress", "tests"]
+pythonVersion = "3.10"
+typeCheckingMode = "standard"

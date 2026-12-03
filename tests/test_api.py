@@ -55,7 +55,9 @@ def test_html():
 def test_html_inline_code():
     src = "<style> a { color : red } </style><script> var a = 1 ; </script><p style=' margin : 0px '>x</p>"
     assert korpress.minify_html(src) == "<style>a{color:red}</style><script>var a=1</script><p style=margin:0>x</p>"
-    assert korpress.minify_html(src, minify_css=False, minify_js=False).startswith("<style> a { color : red } </style><script> var a = 1 ; </script>")
+    assert korpress.minify_html(src, minify_css=False, minify_js=False).startswith(
+        "<style> a { color : red } </style><script> var a = 1 ; </script>"
+    )
 
 
 def test_html_options():
@@ -73,7 +75,7 @@ def test_generic_minify():
     assert korpress.minify("a { b : c }", "css") == "a{b:c}"
     assert korpress.minify("<p> a </p>", "html") == "<p>a</p>"
     with pytest.raises(ValueError, match="unknown kind"):
-        korpress.minify("x", "php")
+        korpress.minify("x", "php")  # pyright: ignore[reportArgumentType]  # an unknown kind on purpose
 
 
 def test_kind_of():

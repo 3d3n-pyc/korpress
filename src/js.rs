@@ -36,11 +36,21 @@ impl Default for Options {
 }
 
 /// Minifies a script.
+///
+/// # Errors
+///
+/// Returns an [`Error`] on an unterminated string, comment, template literal
+/// or regular expression.
 pub fn minify(src: &str) -> Result<String> {
     minify_with(src, &Options::default())
 }
 
 /// Minifies a script with explicit options.
+///
+/// # Errors
+///
+/// Returns an [`Error`] on an unterminated string, comment, template literal
+/// or regular expression.
 pub fn minify_with(src: &str, opts: &Options) -> Result<String> {
     let mut m = Minifier::new(src, opts);
     m.run()?;
@@ -49,6 +59,7 @@ pub fn minify_with(src: &str, opts: &Options) -> Result<String> {
 
 /// Start and end offsets of every token, for tests and debugging.
 #[doc(hidden)]
+#[must_use]
 pub fn debug_tokens(src: &str) -> (Vec<(usize, usize)>, Option<Error>) {
     let opts = Options::default();
     let mut m = Minifier::new(src, &opts);
@@ -92,6 +103,7 @@ enum Paren {
 }
 
 #[derive(Clone, Copy, Debug)]
+#[allow(clippy::struct_excessive_bools)]
 struct Brace {
     /// A `}` that closes this brace completes a statement.
     ends_stmt: bool,
@@ -99,9 +111,12 @@ struct Brace {
     stmt_ctx: bool,
     /// Automatic semicolon insertion can happen inside (statements, class members).
     asi: bool,
+    /// The body of an arrow function: a `}` here is never followed by a division.
+    arrow: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
+#[allow(clippy::struct_excessive_bools)]
 struct Prev {
     kind: Kind,
     start: usize,
@@ -112,7 +127,12 @@ struct Prev {
     closed: Option<Brace>,
     stmt_start: bool,
     dot_before: bool,
+    /// A `:` that ends a label or a `case` / `default` (not `?:` or a property).
+    label: bool,
 }
+
+/// Deepest `${ `${ ... }` }` nesting accepted (the scan is recursive).
+const MAX_TEMPLATE_DEPTH: usize = 1000;
 
 /// Keywords after which a `/` starts a regular expression.
 const REGEX_KEYWORDS: &[&str] = &[
@@ -129,6 +149,7 @@ const REGEX_KEYWORDS: &[&str] = &[
     "else",
     "yield",
     "await",
+    "of",
     "extends",
     "default",
 ];
@@ -164,6 +185,14 @@ const NEVER_END: &[&str] = &[
 
 /// Keywords that bind to what follows on the same line.
 const RESTRICTED: &[&str] = &["return", "break", "continue", "throw", "yield", "async"];
+
+/// Words that cannot end an expression, so a `{` after them is not a new block.
+fn is_keyword_like(w: &str) -> bool {
+    REGEX_KEYWORDS.contains(&w)
+        || NEVER_END.contains(&w)
+        || RESTRICTED.contains(&w)
+        || matches!(w, "static" | "get" | "set")
+}
 
 const CONTROL_KEYWORDS: &[&str] = &["if", "for", "while", "switch", "with", "catch"];
 
@@ -207,6 +236,10 @@ struct Minifier<'a> {
     last_semi: Option<(usize, bool)>,
     /// Token trace, only filled by [`debug_tokens`].
     trace: Option<Vec<(usize, usize)>>,
+    /// Was there a line break before the token being emitted?
+    nl_before: bool,
+    /// One entry per open bracket level: pending `?` waiting for their `:`.
+    ternary: Vec<u32>,
 }
 
 impl<'a> Minifier<'a> {
@@ -225,6 +258,8 @@ impl<'a> Minifier<'a> {
             pending_class: None,
             last_semi: None,
             trace: None,
+            nl_before: false,
+            ternary: vec![0],
         }
     }
 
@@ -253,14 +288,10 @@ impl<'a> Minifier<'a> {
             let start = self.pos;
             let (kind, end) = self.lex(regex_ok)?;
             self.pos = end;
-            self.token(kind, start, end, gap);
+            self.token(kind, start, end, &gap);
         }
         if self.opts.drop_final_semicolon {
-            if let Some((len, true)) = self.last_semi {
-                if self.out.len() == len {
-                    self.out.pop();
-                }
-            }
+            self.drop_removable_semi();
         }
         Ok(())
     }
@@ -279,17 +310,11 @@ impl<'a> Minifier<'a> {
                     newline = true;
                     self.pos += 1;
                 }
-                b'/' if self.pos + 1 < n && b[self.pos + 1] == b'/' => {
-                    while self.pos < n && b[self.pos] != b'\n' && b[self.pos] != b'\r' {
-                        if b[self.pos] == 0xE2
-                            && self.pos + 2 < n
-                            && b[self.pos + 1] == 0x80
-                            && (b[self.pos + 2] == 0xA8 || b[self.pos + 2] == 0xA9)
-                        {
-                            break;
-                        }
-                        self.pos += 1;
-                    }
+                b'/' if self.pos + 1 < n && b[self.pos + 1] == b'/' => self.skip_line_comment(),
+                // Annex B HTML-like comments: `<!--` anywhere, `-->` at a line start.
+                b'<' if b[self.pos..].starts_with(b"<!--") => self.skip_line_comment(),
+                b'-' if (newline || self.prev.is_none()) && b[self.pos..].starts_with(b"-->") => {
+                    self.skip_line_comment();
                 }
                 b'/' if self.pos + 1 < n && b[self.pos + 1] == b'*' => {
                     let start = self.pos;
@@ -331,6 +356,22 @@ impl<'a> Minifier<'a> {
             }
         }
         Ok(Gap { newline, comments })
+    }
+
+    /// Skips to the end of the current line (a single-line comment body).
+    fn skip_line_comment(&mut self) {
+        let b = self.b;
+        let n = b.len();
+        while self.pos < n && b[self.pos] != b'\n' && b[self.pos] != b'\r' {
+            if b[self.pos] == 0xE2
+                && self.pos + 2 < n
+                && b[self.pos + 1] == 0x80
+                && (b[self.pos + 2] == 0xA8 || b[self.pos + 2] == 0xA9)
+            {
+                break;
+            }
+            self.pos += 1;
+        }
     }
 
     /// Writes the license comments found in a gap. They are only kept when
@@ -447,31 +488,39 @@ impl<'a> Minifier<'a> {
     }
 
     fn lex_string(&self, start: usize) -> Result<usize> {
-        let b = self.b;
-        let n = b.len();
-        let q = b[start];
-        let mut i = start + 1;
+        let bytes = self.b;
+        let len = bytes.len();
+        let quote = bytes[start];
+        let mut pos = start + 1;
         loop {
-            if i >= n {
+            if pos >= len {
                 return Err(self.err(start, "unterminated string"));
             }
-            match b[i] {
+            match bytes[pos] {
                 b'\\' => {
-                    i += 1;
-                    if i + 1 < n && b[i] == b'\r' && b[i + 1] == b'\n' {
-                        i += 2;
+                    pos += 1;
+                    if pos + 1 < len && bytes[pos] == b'\r' && bytes[pos + 1] == b'\n' {
+                        pos += 2;
                     } else {
-                        i += 1;
+                        pos += 1;
                     }
                 }
-                c if c == q => return Ok(i + 1),
+                byte if byte == quote => return Ok(pos + 1),
                 b'\n' | b'\r' => return Err(self.err(start, "unterminated string")),
-                _ => i += 1,
+                _ => pos += 1,
             }
         }
     }
 
     fn scan_template(&self, start: usize) -> Result<usize> {
+        self.scan_template_at(start, 0)
+    }
+
+    /// Scans a template literal nested `depth` levels deep.
+    fn scan_template_at(&self, start: usize, depth: usize) -> Result<usize> {
+        if depth > MAX_TEMPLATE_DEPTH {
+            return Err(self.err(start, "template literals nested too deep"));
+        }
         let b = self.b;
         let n = b.len();
         let mut i = start + 1;
@@ -483,64 +532,73 @@ impl<'a> Minifier<'a> {
                 b'\\' => i += 2,
                 b'`' => return Ok(i + 1),
                 b'$' if i + 1 < n && b[i + 1] == b'{' => {
-                    i = self.scan_template_expr(i + 2, start)?
+                    i = self.scan_template_expr(i + 2, start, depth)?;
                 }
                 _ => i += 1,
             }
         }
     }
 
-    /// Scans a `${ ... }` expression; `i` is just after `${`. The expression is
+    /// Scans a `${ ... }` expression; `pos` is just after `${`. The expression is
     /// tokenized (it may hold regexes, strings, nested templates) so that a
     /// quote or a brace inside a regex does not fool the scan.
-    fn scan_template_expr(&self, mut i: usize, tpl_start: usize) -> Result<usize> {
-        let b = self.b;
-        let n = b.len();
+    fn scan_template_expr(
+        &self,
+        mut pos: usize,
+        tpl_start: usize,
+        tpl_depth: usize,
+    ) -> Result<usize> {
+        let bytes = self.b;
+        let len = bytes.len();
         let mut depth = 1usize;
         let mut regex_ok = true;
         loop {
-            if i >= n {
+            if pos >= len {
                 return Err(self.err(tpl_start, "unterminated template literal"));
             }
-            let c = b[i];
-            if matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
-                i += 1;
-            } else if c == b'/' && i + 1 < n && b[i + 1] == b'/' {
-                while i < n && b[i] != b'\n' {
-                    i += 1;
+            let cur = bytes[pos];
+            if matches!(cur, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+                pos += 1;
+            } else if cur == b'/' && pos + 1 < len && bytes[pos + 1] == b'/' {
+                while pos < len && bytes[pos] != b'\n' {
+                    pos += 1;
                 }
-            } else if c == b'/' && i + 1 < n && b[i + 1] == b'*' {
-                i += 2;
-                while i + 1 < n && !(b[i] == b'*' && b[i + 1] == b'/') {
-                    i += 1;
+            } else if cur == b'/' && pos + 1 < len && bytes[pos + 1] == b'*' {
+                pos += 2;
+                while pos + 1 < len && !(bytes[pos] == b'*' && bytes[pos + 1] == b'/') {
+                    pos += 1;
                 }
-                i += 2;
-            } else if c >= 0x80
-                && self.src[i..]
+                pos += 2;
+            } else if cur >= 0x80
+                && self.src[pos..]
                     .chars()
                     .next()
                     .is_some_and(|ch| is_unicode_space(ch) || ch == '\u{2028}' || ch == '\u{2029}')
             {
-                i += self.src[i..].chars().next().map_or(1, char::len_utf8);
-            } else if is_word_start(c) || (c == b'#' && i + 1 < n && is_word_start(b[i + 1])) {
-                let e = self.lex_word(i);
-                regex_ok = REGEX_KEYWORDS.contains(&&self.src[i..e]);
-                i = e;
-            } else if c.is_ascii_digit() || (c == b'.' && i + 1 < n && b[i + 1].is_ascii_digit()) {
-                i = self.lex_number(i);
+                pos += self.src[pos..].chars().next().map_or(1, char::len_utf8);
+            } else if is_word_start(cur)
+                || (cur == b'#' && pos + 1 < len && is_word_start(bytes[pos + 1]))
+            {
+                let word_end = self.lex_word(pos);
+                regex_ok = REGEX_KEYWORDS.contains(&&self.src[pos..word_end]);
+                pos = word_end;
+            } else if cur.is_ascii_digit()
+                || (cur == b'.' && pos + 1 < len && bytes[pos + 1].is_ascii_digit())
+            {
+                pos = self.lex_number(pos);
                 regex_ok = false;
-            } else if c == b'"' || c == b'\'' {
-                i = self.lex_string(i)?;
+            } else if cur == b'"' || cur == b'\'' {
+                pos = self.lex_string(pos)?;
                 regex_ok = false;
-            } else if c == b'`' {
-                i = self.scan_template(i)?;
+            } else if cur == b'`' {
+                pos = self.scan_template_at(pos, tpl_depth + 1)?;
                 regex_ok = false;
-            } else if c == b'/' && regex_ok {
-                i = self.lex_regex(i)?;
+            } else if cur == b'/' && regex_ok {
+                pos = self.lex_regex(pos)?;
                 regex_ok = false;
             } else {
-                let len = self.punct_len(i);
-                match &self.src[i..i + len] {
+                let tok_len = self.punct_len(pos);
+                match &self.src[pos..pos + tok_len] {
                     "{" => {
                         depth += 1;
                         regex_ok = true;
@@ -548,14 +606,14 @@ impl<'a> Minifier<'a> {
                     "}" => {
                         depth -= 1;
                         if depth == 0 {
-                            return Ok(i + 1);
+                            return Ok(pos + 1);
                         }
                         regex_ok = false;
                     }
                     ")" | "]" | "++" | "--" => regex_ok = false,
                     _ => regex_ok = true,
                 }
-                i += len;
+                pos += tok_len;
             }
         }
     }
@@ -594,7 +652,6 @@ impl<'a> Minifier<'a> {
     }
 
     fn punct_len(&self, i: usize) -> usize {
-        let rest = &self.b[i..];
         const P4: &[&[u8]] = &[b">>>="];
         const P3: &[&[u8]] = &[
             b"...", b"===", b"!==", b"**=", b"<<=", b">>=", b">>>", b"&&=", b"||=", b"??=",
@@ -603,6 +660,7 @@ impl<'a> Minifier<'a> {
             b"=>", b"==", b"!=", b"<=", b">=", b"&&", b"||", b"??", b"?.", b"++", b"--", b"+=",
             b"-=", b"*=", b"/=", b"%=", b"&=", b"|=", b"^=", b"<<", b">>", b"**",
         ];
+        let rest = &self.b[i..];
         if P4.iter().any(|p| rest.starts_with(p)) {
             return 4;
         }
@@ -612,7 +670,7 @@ impl<'a> Minifier<'a> {
         for p in P2 {
             if rest.starts_with(p) {
                 // `a?.5:b` is a conditional, not an optional chain.
-                if *p == b"?." && rest.get(2).is_some_and(|c| c.is_ascii_digit()) {
+                if *p == b"?." && rest.get(2).is_some_and(u8::is_ascii_digit) {
                     return 1;
                 }
                 return 2;
@@ -623,37 +681,28 @@ impl<'a> Minifier<'a> {
 
     // -- emission --------------------------------------------------------
 
-    fn token(&mut self, kind: Kind, start: usize, end: usize, gap: Gap) {
+    /// Emits one token: the separator it needs, then its text, and records it
+    /// as the new previous token.
+    fn token(&mut self, kind: Kind, start: usize, end: usize, gap: &Gap) {
         let src = self.src;
         let text = &src[start..end];
         if let Some(t) = self.trace.as_mut() {
             t.push((start, end));
         }
 
-        self.flush_comments(&gap);
+        self.flush_comments(gap);
+        self.nl_before = gap.newline;
 
         if kind == Kind::Punct && text == "}" {
-            if let Some((len, true)) = self.last_semi {
-                if self.out.len() == len {
-                    self.out.pop();
-                }
-            }
+            self.drop_removable_semi();
             self.last_semi = None;
         }
 
-        if let Some(p) = self.prev {
-            if !self.out.ends_with('\n') {
-                if gap.newline && self.needs_newline(&p, kind, text) {
-                    self.out.push('\n');
-                } else if self.needs_space(&p, text) {
-                    self.out.push(' ');
-                }
-            }
-        }
+        self.emit_separator(kind, text, gap);
 
         let stmt_start = self.at_stmt_start();
         let prev_text = self.prev.map(|p| &src[p.start..p.end]);
-        let dot_before = matches!(prev_text, Some(".") | Some("?."))
+        let dot_before = matches!(prev_text, Some("." | "?."))
             && self.prev.is_some_and(|p| p.kind == Kind::Punct);
 
         let mut info = Prev {
@@ -666,126 +715,208 @@ impl<'a> Minifier<'a> {
             closed: None,
             stmt_start,
             dot_before,
+            label: false,
         };
 
         match kind {
-            Kind::Word => {
-                let kw = !dot_before;
-                info.nl = if kw && RESTRICTED.contains(&text) {
-                    Nl::Always
-                } else if kw && NEVER_END.contains(&text) {
-                    Nl::Never
-                } else {
-                    Nl::Maybe
-                };
-                info.regex_ok = kw && REGEX_KEYWORDS.contains(&text);
-                if kw && (text == "function" || text == "class") {
-                    let decl = match self.prev {
-                        Some(p)
-                            if p.kind == Kind::Word
-                                && !p.dot_before
-                                && &src[p.start..p.end] == "async" =>
-                        {
-                            p.stmt_start
-                        }
-                        Some(p)
-                            if p.kind == Kind::Word
-                                && !p.dot_before
-                                && matches!(&src[p.start..p.end], "export" | "default") =>
-                        {
-                            true
-                        }
-                        _ => stmt_start,
-                    };
-                    if text == "function" {
-                        self.pending_fn = Some(decl);
-                    } else {
-                        self.pending_class = Some(decl);
-                    }
-                }
-            }
+            Kind::Word => self.classify_word(&mut info, text, stmt_start),
             Kind::Num | Kind::Str | Kind::Template | Kind::Regex => {}
             Kind::Punct => {
                 info.nl = Nl::Never;
                 info.regex_ok = true;
-                match text {
-                    "(" => {
-                        let kind = if let Some(d) = self.pending_fn.take() {
-                            Paren::Fn(d)
-                        } else if self.prev.is_some_and(|p| {
-                            p.kind == Kind::Word
-                                && !p.dot_before
-                                && CONTROL_KEYWORDS.contains(&&src[p.start..p.end])
-                        }) {
-                            Paren::Control
-                        } else {
-                            Paren::Other
-                        };
-                        self.parens.push(kind);
-                        self.asi_ctx.push(false);
-                    }
-                    ")" => {
-                        self.asi_ctx.pop();
-                        let k = self.parens.pop().unwrap_or(Paren::Other);
-                        info.paren = Some(k);
-                        if k == Paren::Control {
-                            info.nl = Nl::Never;
-                            info.regex_ok = true;
-                        } else {
-                            info.nl = Nl::Maybe;
-                            info.regex_ok = false;
-                        }
-                    }
-                    "{" => {
-                        let brace = self.classify_brace();
-                        self.braces.push(brace);
-                        self.asi_ctx.push(brace.asi);
-                    }
-                    "}" => {
-                        self.asi_ctx.pop();
-                        let b = self.braces.pop().unwrap_or(Brace {
-                            ends_stmt: false,
-                            stmt_ctx: false,
-                            asi: true,
-                        });
-                        info.closed = Some(b);
-                        info.nl = if b.ends_stmt { Nl::Never } else { Nl::Maybe };
-                        info.regex_ok = b.ends_stmt;
-                    }
-                    "[" => {
-                        self.asi_ctx.push(false);
-                    }
-                    "]" | "++" | "--" => {
-                        if text == "]" {
-                            self.asi_ctx.pop();
-                        }
-                        info.nl = Nl::Maybe;
-                        info.regex_ok = false;
-                    }
-                    ";" => {
-                        let removable = match self.prev {
-                            None => false,
-                            Some(p) => {
-                                let pt = &src[p.start..p.end];
-                                let punct = p.kind == Kind::Punct;
-                                !(punct && matches!(pt, ";" | ":" | "("))
-                                    && !(punct && pt == ")" && p.paren == Some(Paren::Control))
-                                    && !(p.kind == Kind::Word
-                                        && !p.dot_before
-                                        && matches!(pt, "else" | "do"))
-                            }
-                        };
-                        self.out.push(';');
-                        self.last_semi = Some((self.out.len(), removable));
-                        self.prev = Some(info);
-                        return;
-                    }
-                    _ => {}
+                if text == ";" {
+                    self.emit_semicolon(info);
+                    return;
                 }
+                self.classify_punct(&mut info, text);
             }
         }
 
         self.out.push_str(text);
+        self.prev = Some(info);
+    }
+
+    /// Removes the last `;` from the output when it was flagged removable and
+    /// nothing has been written after it.
+    fn drop_removable_semi(&mut self) {
+        if let Some((len, true)) = self.last_semi
+            && self.out.len() == len
+        {
+            self.out.pop();
+        }
+    }
+
+    /// Writes the line break or space needed between the previous token and
+    /// the one about to be emitted.
+    fn emit_separator(&mut self, kind: Kind, text: &str, gap: &Gap) {
+        if let Some(p) = self.prev
+            && !self.out.ends_with('\n')
+        {
+            if gap.newline && self.needs_newline(&p, kind, text) {
+                self.out.push('\n');
+            } else if self.needs_space(&p, text) {
+                self.out.push(' ');
+            }
+        }
+    }
+
+    /// Sets the newline and regex rules of a word token, and remembers a
+    /// pending `function` or `class` so the next `(` or `{` can be classified.
+    fn classify_word(&mut self, info: &mut Prev, text: &str, stmt_start: bool) {
+        let kw = !info.dot_before;
+        info.nl = if kw && RESTRICTED.contains(&text) {
+            Nl::Always
+        } else if kw && NEVER_END.contains(&text) {
+            Nl::Never
+        } else {
+            Nl::Maybe
+        };
+        info.regex_ok = kw && REGEX_KEYWORDS.contains(&text);
+        if kw && (text == "function" || text == "class") {
+            let decl = self.is_declaration(stmt_start);
+            if text == "function" {
+                self.pending_fn = Some(decl);
+            } else {
+                self.pending_class = Some(decl);
+            }
+        }
+    }
+
+    /// Tells whether a `function` or `class` keyword starts a declaration
+    /// (as opposed to an expression), from the token before it.
+    fn is_declaration(&self, stmt_start: bool) -> bool {
+        let src = self.src;
+        match self.prev {
+            Some(p) if p.kind == Kind::Word && !p.dot_before && &src[p.start..p.end] == "async" => {
+                p.stmt_start
+            }
+            Some(p)
+                if p.kind == Kind::Word
+                    && !p.dot_before
+                    && matches!(&src[p.start..p.end], "export" | "default") =>
+            {
+                true
+            }
+            _ => stmt_start,
+        }
+    }
+
+    /// Updates the bracket stacks and the newline rules for a punctuator
+    /// other than `;`.
+    fn classify_punct(&mut self, info: &mut Prev, text: &str) {
+        match text {
+            "(" => self.open_paren(),
+            ")" => self.close_paren(info),
+            "{" => {
+                let brace = self.classify_brace();
+                self.braces.push(brace);
+                self.asi_ctx.push(brace.asi);
+                self.ternary.push(0);
+            }
+            "}" => self.close_brace(info),
+            "[" => {
+                self.asi_ctx.push(false);
+                self.ternary.push(0);
+            }
+            "?" => {
+                if let Some(t) = self.ternary.last_mut() {
+                    *t += 1;
+                }
+            }
+            ":" => self.colon(info),
+            "]" | "++" | "--" => {
+                if text == "]" {
+                    self.asi_ctx.pop();
+                    self.pop_ternary();
+                }
+                info.nl = Nl::Maybe;
+                info.regex_ok = false;
+            }
+            _ => {}
+        }
+    }
+
+    /// Closes a `?` of a conditional, or marks the `:` as a label colon.
+    fn colon(&mut self, info: &mut Prev) {
+        match self.ternary.last_mut() {
+            Some(t) if *t > 0 => *t -= 1,
+            _ => info.label = self.braces.last().is_none_or(|b| b.stmt_ctx),
+        }
+    }
+
+    /// Drops the ternary counter of the bracket level being closed.
+    fn pop_ternary(&mut self) {
+        if self.ternary.len() > 1 {
+            self.ternary.pop();
+        }
+    }
+
+    /// Records what the `(` being emitted belongs to.
+    fn open_paren(&mut self) {
+        let src = self.src;
+        let kind = if let Some(d) = self.pending_fn.take() {
+            Paren::Fn(d)
+        } else if self.prev.is_some_and(|p| {
+            p.kind == Kind::Word
+                && !p.dot_before
+                && CONTROL_KEYWORDS.contains(&&src[p.start..p.end])
+        }) {
+            Paren::Control
+        } else {
+            Paren::Other
+        };
+        self.parens.push(kind);
+        self.asi_ctx.push(false);
+        self.ternary.push(0);
+    }
+
+    /// Pops the matching `(` and sets the rules of the `)` being emitted.
+    fn close_paren(&mut self, info: &mut Prev) {
+        self.asi_ctx.pop();
+        self.pop_ternary();
+        let k = self.parens.pop().unwrap_or(Paren::Other);
+        info.paren = Some(k);
+        if k == Paren::Control {
+            info.nl = Nl::Never;
+            info.regex_ok = true;
+        } else {
+            info.nl = Nl::Maybe;
+            info.regex_ok = false;
+        }
+    }
+
+    /// Pops the matching `{` and sets the rules of the `}` being emitted.
+    fn close_brace(&mut self, info: &mut Prev) {
+        self.asi_ctx.pop();
+        self.pop_ternary();
+        let b = self.braces.pop().unwrap_or(Brace {
+            ends_stmt: false,
+            stmt_ctx: false,
+            asi: true,
+            arrow: false,
+        });
+        info.closed = Some(b);
+        info.nl = if b.ends_stmt { Nl::Never } else { Nl::Maybe };
+        info.regex_ok = b.ends_stmt || b.arrow;
+    }
+
+    /// Writes a `;` and records whether it could later be dropped.
+    fn emit_semicolon(&mut self, info: Prev) {
+        let src = self.src;
+        let removable = match self.prev {
+            None => false,
+            Some(p) => {
+                let pt = &src[p.start..p.end];
+                let punct = p.kind == Kind::Punct;
+                let after_control_paren = punct && pt == ")" && p.paren == Some(Paren::Control);
+                let after_else_do =
+                    p.kind == Kind::Word && !p.dot_before && matches!(pt, "else" | "do");
+                let after_open = punct && matches!(pt, ";" | ":" | "(");
+                !(after_open || after_control_paren || after_else_do)
+            }
+        };
+        self.out.push(';');
+        self.last_semi = Some((self.out.len(), removable));
         self.prev = Some(info);
     }
 
@@ -804,11 +935,11 @@ impl<'a> Minifier<'a> {
 
     /// Classifies the `{` that is being emitted (`self.prev` is the token before it).
     fn classify_brace(&mut self) -> Brace {
-        let src = self.src;
         const STMT: Brace = Brace {
             ends_stmt: true,
             stmt_ctx: true,
             asi: true,
+            arrow: false,
         };
         // Unknown `{`: not a statement end, but still assume ASI can happen
         // inside. Erring this way only ever keeps a line break.
@@ -816,24 +947,26 @@ impl<'a> Minifier<'a> {
             ends_stmt: false,
             stmt_ctx: false,
             asi: true,
+            arrow: false,
         };
         // A `{` that can only be an object literal: no ASI inside.
         const LITERAL: Brace = Brace {
             ends_stmt: false,
             stmt_ctx: false,
             asi: false,
+            arrow: false,
         };
+        let src = self.src;
         let after_word_or_paren = self
             .prev
             .is_some_and(|p| p.kind == Kind::Word || p.paren.is_some());
-        if after_word_or_paren {
-            if let Some(decl) = self.pending_class.take() {
-                return Brace {
-                    ends_stmt: decl,
-                    stmt_ctx: false,
-                    asi: true,
-                };
-            }
+        if after_word_or_paren && let Some(decl) = self.pending_class.take() {
+            return Brace {
+                ends_stmt: decl,
+                stmt_ctx: false,
+                asi: true,
+                arrow: false,
+            };
         }
         let Some(p) = self.prev else { return STMT };
         let pt = &src[p.start..p.end];
@@ -844,6 +977,7 @@ impl<'a> Minifier<'a> {
                         ends_stmt: false,
                         stmt_ctx: true,
                         asi: true,
+                        arrow: false,
                     },
                     _ => STMT,
                 },
@@ -851,6 +985,7 @@ impl<'a> Minifier<'a> {
                     ends_stmt: false,
                     stmt_ctx: true,
                     asi: true,
+                    arrow: true,
                 },
                 ";" => STMT,
                 "{" => {
@@ -861,16 +996,20 @@ impl<'a> Minifier<'a> {
                     }
                 }
                 "}" => {
-                    if p.closed.is_some_and(|b| b.ends_stmt) {
+                    if p.closed.is_some_and(|b| b.ends_stmt) || self.nl_before {
                         STMT
                     } else {
                         OBJ
                     }
                 }
                 // A `{` right after an operator is an expression: an object literal.
+                ":" if p.label => STMT,
+                "]" | "++" | "--" if self.nl_before => STMT,
                 ":" | "]" | "++" | "--" => OBJ,
                 _ => LITERAL,
             },
+            Kind::Num | Kind::Str | Kind::Template | Kind::Regex if self.nl_before => STMT,
+            Kind::Word if self.nl_before && !p.dot_before && !is_keyword_like(pt) => STMT,
             Kind::Word if !p.dot_before && matches!(pt, "else" | "do" | "try" | "finally") => STMT,
             _ => OBJ,
         }
@@ -1130,6 +1269,55 @@ mod tests {
     fn regression_line_separator_in_template_expression_does_not_hang() {
         assert!(minify("`${\u{2028}").is_err());
         assert_eq!(m("`${\u{2028}a}`"), "`${\u{2028}a}`");
+    }
+
+    #[test]
+    fn html_like_comments() {
+        assert_eq!(
+            m("var a=1;\n<!-- hi\nconsole.log(a)"),
+            "var a=1;console.log(a)"
+        );
+        assert_eq!(m("x=a<!--b\nconsole.log(x)"), "x=a\nconsole.log(x)");
+        assert_eq!(
+            m("var a=1;\n-->c\nconsole.log(a)"),
+            "var a=1;console.log(a)"
+        );
+        assert_eq!(m("/*\n*/-->c\nx"), "x");
+        assert_eq!(m("a = '<!--'; b = `-->`"), "a='<!--';b=`-->`");
+        assert_eq!(m("x = a --> 0"), "x=a-->0");
+    }
+
+    #[test]
+    fn regex_after_statement_block_brace() {
+        for src in [
+            "switch(1){case 1:{}\n/ +/.test(s)}",
+            "lbl:{}\n/ a  b/.test(s)",
+            "x=1\n{}\n/ a  b/.test(s)",
+            "var f=()=>{}\n/ x  y/.test(s)",
+        ] {
+            assert!(m(src).contains("/ "), "{src}");
+        }
+        assert_eq!(m("a = {}\n/ 2 / 1"), "a={}\n/2/1");
+        assert_eq!(m("a = x ? {} : 1\n/ 2 / 1"), "a=x?{}:1\n/2/1");
+        assert_eq!(m("a = function(){}\n/ 2 / 1"), "a=function(){}\n/2/1");
+    }
+
+    #[test]
+    fn regex_after_of() {
+        assert_eq!(
+            m("for(const x of /a  b/.exec(s));"),
+            "for(const x of/a  b/.exec(s));"
+        );
+    }
+
+    #[test]
+    fn template_nesting_is_limited() {
+        let deep = "`${".repeat(60_000);
+        let e = minify(&deep).unwrap_err();
+        assert!(e.to_string().contains("too deep"));
+        assert_eq!((e.line, e.column > 0), (1, true));
+        let ok = format!("{}1{}", "`${".repeat(50), "}`".repeat(50));
+        assert!(minify(&ok).is_ok());
     }
 
     #[test]

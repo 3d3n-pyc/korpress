@@ -61,6 +61,33 @@ SCRIPTS = {
         switch (2) { case 1: console.log('one'); break; case 2: { console.log('two') } default: console.log('fall') }
         try { throw new Error('x') } catch { console.log('caught') } finally { console.log('done') }
     """,
+    "html_comments": """
+        var a = 1;
+        <!-- hi
+        console.log(a)
+        var x = a<!--b
+        console.log(x)
+        --> c
+        /*
+        */--> d
+        console.log(a)
+    """,
+    "regex_after_block": """
+        var s = 'a  b'
+        switch (1) { case 1: {}
+        / +/.test(s) && console.log('case')
+        }
+        lbl: {}
+        / +/.test(s) && console.log('label')
+        var y = 1
+        {}
+        / +/.test(s) && console.log('block')
+        var f = () => {}
+        / +/.test(s) && console.log('arrow')
+        var o = {}
+        console.log(8 / 2 / 2, o)
+        for (const t of /a  b/.exec(s)) console.log(t)
+    """,
 }
 
 
@@ -69,11 +96,11 @@ def test_same_output(name, tmp_path):
     src = SCRIPTS[name]
     minified = korpress.minify_js(src)
     assert len(minified) < len(src)
+    assert NODE is not None  # the module is skipped without node
     (tmp_path / "a.js").write_text(src)
     (tmp_path / "b.js").write_text(minified)
     outs = [
-        subprocess.run([NODE, str(tmp_path / f)], capture_output=True, text=True, timeout=20)
-        for f in ("a.js", "b.js")
+        subprocess.run([NODE, str(tmp_path / f)], capture_output=True, text=True, timeout=20) for f in ("a.js", "b.js")
     ]
     assert outs[0].returncode == 0, outs[0].stderr
     assert outs[1].returncode == 0, outs[1].stderr + "\n" + minified

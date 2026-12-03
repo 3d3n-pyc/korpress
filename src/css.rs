@@ -22,24 +22,27 @@ impl Default for Options {
 }
 
 /// Minifies a stylesheet.
+#[must_use]
 pub fn minify(src: &str) -> String {
     minify_with(src, &Options::default())
 }
 
 /// Minifies a stylesheet with explicit options.
+#[must_use]
 pub fn minify_with(src: &str, opts: &Options) -> String {
     let mut m = Minifier::new(src, opts);
-    m.items(false);
+    m.items();
     m.out
 }
 
 /// Minifies the content of a `style=""` attribute (a list of declarations).
+#[must_use]
 pub fn minify_declarations(src: &str) -> String {
     let opts = Options {
         keep_important_comments: false,
     };
     let mut m = Minifier::new(src, &opts);
-    m.items(false);
+    m.items();
     if m.out.ends_with(';') && !m.out.ends_with("\\;") {
         m.out.pop();
     }
@@ -51,18 +54,18 @@ pub fn minify_declarations(src: &str) -> String {
 // ---------------------------------------------------------------------------
 
 #[inline]
-fn is_ws(c: u8) -> bool {
-    matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
+fn is_ws(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
 }
 
 #[inline]
-fn is_ident_byte(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || c == b'-' || c == b'_' || c >= 0x80
+fn is_ident_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' || byte >= 0x80
 }
 
 #[inline]
-fn is_ident_start(c: u8) -> bool {
-    c.is_ascii_alphabetic() || c == b'_' || c >= 0x80 || c == b'\\'
+fn is_ident_start(byte: u8) -> bool {
+    byte.is_ascii_alphabetic() || byte == b'_' || byte >= 0x80 || byte == b'\\'
 }
 
 #[inline]
@@ -79,83 +82,85 @@ fn utf8_len(first: u8) -> usize {
 }
 
 /// Index just after the string literal that starts at `i`.
-fn skip_string(b: &[u8], mut i: usize) -> usize {
-    let q = b[i];
+fn skip_string(bytes: &[u8], mut i: usize) -> usize {
+    let q = bytes[i];
     i += 1;
-    while i < b.len() {
-        match b[i] {
+    while i < bytes.len() {
+        match bytes[i] {
             b'\\' => i += 2,
-            c if c == q => return i + 1,
+            byte if byte == q => return i + 1,
             _ => i += 1,
         }
     }
-    b.len()
+    bytes.len()
 }
 
 /// Index just after the `/* ... */` comment that starts at `i`.
-fn skip_comment(b: &[u8], i: usize) -> usize {
+fn skip_comment(bytes: &[u8], i: usize) -> usize {
     let mut j = i + 2;
-    while j + 1 < b.len() {
-        if b[j] == b'*' && b[j + 1] == b'/' {
+    while j + 1 < bytes.len() {
+        if bytes[j] == b'*' && bytes[j + 1] == b'/' {
             return j + 2;
         }
         j += 1;
     }
-    b.len()
+    bytes.len()
 }
 
-/// `b[i]` is `(`: is it the paren of a `url(` function?
-fn is_url_open(b: &[u8], i: usize) -> bool {
-    i >= 3 && b[i - 3..i].eq_ignore_ascii_case(b"url") && (i == 3 || !is_ident_byte(b[i - 4]))
+/// `bytes[i]` is `(`: is it the paren of a `url(` function?
+fn is_url_open(bytes: &[u8], i: usize) -> bool {
+    i >= 3
+        && bytes[i - 3..i].eq_ignore_ascii_case(b"url")
+        && (i == 3 || !is_ident_byte(bytes[i - 4]))
 }
 
 /// For an unquoted `url(...)` whose content starts at `i`: returns
 /// `(content_start, content_end, index_after_close_paren)`.
 /// Returns `None` when the content is a quoted string.
-fn unquoted_url(b: &[u8], i: usize) -> Option<(usize, usize, usize)> {
-    let n = b.len();
+fn unquoted_url(bytes: &[u8], i: usize) -> Option<(usize, usize, usize)> {
+    let length = bytes.len();
     let mut j = i;
-    while j < n && is_ws(b[j]) {
+    while j < length && is_ws(bytes[j]) {
         j += 1;
     }
-    if j < n && (b[j] == b'"' || b[j] == b'\'') {
+    if j < length && (bytes[j] == b'"' || bytes[j] == b'\'') {
         return None;
     }
     let start = j;
-    while j < n && b[j] != b')' {
-        if b[j] == b'\\' {
+    while j < length && bytes[j] != b')' {
+        if bytes[j] == b'\\' {
             j += 2;
         } else {
             j += 1;
         }
     }
-    let j = j.min(n);
+    let j = j.min(length);
     let mut end = j;
-    while end > start && is_ws(b[end - 1]) {
+    while end > start && is_ws(bytes[end - 1]) {
         end -= 1;
     }
-    let next = if j < n { j + 1 } else { j };
+    let next = if j < length { j + 1 } else { j };
     Some((start, end, next))
 }
 
-/// Copies the escape sequence starting at the backslash `b[i]` verbatim.
+/// Copies the escape sequence starting at the backslash `bytes[i]` verbatim.
 /// A hex escape swallows one trailing whitespace character, which must stay.
-fn copy_escape(src: &str, b: &[u8], i: usize, out: &mut String) -> usize {
-    let n = b.len();
-    if i + 1 >= n {
+fn copy_escape(src: &str, bytes: &[u8], i: usize, out: &mut String) -> usize {
+    let length = bytes.len();
+    if i + 1 >= length {
         out.push('\\');
-        return n;
+        return length;
     }
-    let c = b[i + 1];
-    let end = if c.is_ascii_hexdigit() {
+    let byte = bytes[i + 1];
+    let end = if byte.is_ascii_hexdigit() {
         let mut j = i + 1;
         let mut count = 0;
-        while j < n && count < 6 && b[j].is_ascii_hexdigit() {
+        while j < length && count < 6 && bytes[j].is_ascii_hexdigit() {
             j += 1;
             count += 1;
         }
-        if j < n && is_ws(b[j]) {
-            if b[j] == b'\r' && j + 1 < n && b[j + 1] == b'\n' {
+        if j < length && is_ws(bytes[j]) {
+            if bytes[j] == b'\r' && j + 1 < length && bytes[j + 1] == b'\n' {
                 j += 2;
             } else {
                 j += 1;
@@ -163,7 +168,7 @@ fn copy_escape(src: &str, b: &[u8], i: usize, out: &mut String) -> usize {
         }
         j
     } else {
-        (i + 1 + utf8_len(c)).min(n)
+        (i + 1 + utf8_len(byte)).min(length)
     };
     out.push_str(&src[i..end]);
     end
@@ -177,15 +182,15 @@ fn push_char(src: &str, i: usize, out: &mut String) -> usize {
     end
 }
 
-fn find_top_level_colon(b: &[u8]) -> Option<usize> {
-    let n = b.len();
+fn find_top_level_colon(bytes: &[u8]) -> Option<usize> {
+    let length = bytes.len();
     let mut i = 0;
     let mut depth = 0usize;
-    while i < n {
-        match b[i] {
+    while i < length {
+        match bytes[i] {
             b'\\' => i += 2,
-            b'"' | b'\'' => i = skip_string(b, i),
-            b'/' if i + 1 < n && b[i + 1] == b'*' => i = skip_comment(b, i),
+            b'"' | b'\'' => i = skip_string(bytes, i),
+            b'/' if i + 1 < length && bytes[i + 1] == b'*' => i = skip_comment(bytes, i),
             b'(' | b'[' => {
                 depth += 1;
                 i += 1;
@@ -201,16 +206,48 @@ fn find_top_level_colon(b: &[u8]) -> Option<usize> {
     None
 }
 
+/// Is this prelude a custom property whose value is a `{}` block (`--x:{a:b}`)?
+fn is_custom_declaration(text: &str) -> bool {
+    let t = plain(text);
+    t.starts_with("--") && find_top_level_colon(t.as_bytes()).is_some()
+}
+
+/// Index just after the `}` matching the `{` at `i` (or the end of input).
+fn skip_block(bytes: &[u8], mut i: usize) -> usize {
+    let length = bytes.len();
+    let mut depth = 0usize;
+    while i < length {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'"' | b'\'' => i = skip_string(bytes, i),
+            b'/' if i + 1 < length && bytes[i + 1] == b'*' => i = skip_comment(bytes, i),
+            b'{' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                i += 1;
+                if depth == 0 {
+                    return i;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    length
+}
+
 /// Removes comments and trims. Used for property names and stray text.
 fn plain(s: &str) -> String {
-    let b = s.as_bytes();
+    let bytes = s.as_bytes();
     let mut out = String::with_capacity(s.len());
     let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'/' && i + 1 < b.len() && b[i + 1] == b'*' {
-            i = skip_comment(b, i);
-        } else if b[i] == b'\\' {
-            i = copy_escape(s, b, i, &mut out);
+    while i < bytes.len() {
+        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i = skip_comment(bytes, i);
+        } else if bytes[i] == b'\\' {
+            i = copy_escape(s, bytes, i, &mut out);
         } else {
             i = push_char(s, i, &mut out);
         }
@@ -232,7 +269,7 @@ enum Term {
 
 struct Minifier<'a> {
     src: &'a str,
-    b: &'a [u8],
+    bytes: &'a [u8],
     pos: usize,
     out: String,
     opts: &'a Options,
@@ -242,7 +279,7 @@ impl<'a> Minifier<'a> {
     fn new(src: &'a str, opts: &'a Options) -> Self {
         Minifier {
             src,
-            b: src.as_bytes(),
+            bytes: src.as_bytes(),
             pos: 0,
             out: String::with_capacity(src.len() / 2 + 16),
             opts,
@@ -251,20 +288,20 @@ impl<'a> Minifier<'a> {
 
     /// Scans the text of an item up to its top-level `{`, `;` or `}`.
     fn scan_prelude(&self, mut i: usize) -> (usize, Term) {
-        let b = self.b;
-        let n = b.len();
+        let bytes = self.bytes;
+        let length = bytes.len();
         let mut paren = 0usize;
-        while i < n {
-            match b[i] {
+        while i < length {
+            match bytes[i] {
                 b'\\' => i += 2,
-                b'"' | b'\'' => i = skip_string(b, i),
-                b'/' if i + 1 < n && b[i + 1] == b'*' => i = skip_comment(b, i),
+                b'"' | b'\'' => i = skip_string(bytes, i),
+                b'/' if i + 1 < length && bytes[i + 1] == b'*' => i = skip_comment(bytes, i),
                 b'(' => {
-                    if is_url_open(b, i) {
-                        if let Some((_, _, next)) = unquoted_url(b, i + 1) {
-                            i = next;
-                            continue;
-                        }
+                    if is_url_open(bytes, i)
+                        && let Some((_, _, next)) = unquoted_url(bytes, i + 1)
+                    {
+                        i = next;
+                        continue;
                     }
                     paren += 1;
                     i += 1;
@@ -275,10 +312,10 @@ impl<'a> Minifier<'a> {
                 }
                 b'[' => {
                     i += 1;
-                    while i < n && b[i] != b']' {
-                        match b[i] {
+                    while i < length && bytes[i] != b']' {
+                        match bytes[i] {
                             b'\\' => i += 2,
-                            b'"' | b'\'' => i = skip_string(b, i),
+                            b'"' | b'\'' => i = skip_string(bytes, i),
                             _ => i += 1,
                         }
                     }
@@ -290,28 +327,28 @@ impl<'a> Minifier<'a> {
                 _ => i += 1,
             }
         }
-        (n, Term::Eof)
+        (length, Term::Eof)
     }
 
     fn skip_trivia(&mut self) {
-        let b = self.b;
-        let n = b.len();
+        let bytes = self.bytes;
+        let length = bytes.len();
         loop {
-            if self.pos >= n {
+            if self.pos >= length {
                 return;
             }
-            let c = b[self.pos];
-            if is_ws(c) {
+            let byte = bytes[self.pos];
+            if is_ws(byte) {
                 self.pos += 1;
-            } else if c == b'/' && self.pos + 1 < n && b[self.pos + 1] == b'*' {
-                let end = skip_comment(b, self.pos);
-                if self.opts.keep_important_comments && b[self.pos..].starts_with(b"/*!") {
+            } else if byte == b'/' && self.pos + 1 < length && bytes[self.pos + 1] == b'*' {
+                let end = skip_comment(bytes, self.pos);
+                if self.opts.keep_important_comments && bytes[self.pos..].starts_with(b"/*!") {
                     self.out.push_str(&self.src[self.pos..end]);
                 }
                 self.pos = end;
-            } else if b[self.pos..].starts_with(b"<!--") {
+            } else if bytes[self.pos..].starts_with(b"<!--") {
                 self.pos += 4;
-            } else if b[self.pos..].starts_with(b"-->") {
+            } else if bytes[self.pos..].starts_with(b"-->") {
                 self.pos += 3;
             } else {
                 return;
@@ -319,73 +356,80 @@ impl<'a> Minifier<'a> {
         }
     }
 
-    /// Parses items until the `}` closing the current block (not consumed) or EOF.
-    fn items(&mut self, nested: bool) {
-        let src = self.src;
-        let b = self.b;
-        let n = b.len();
+    /// Parses the whole input. Nested blocks are tracked on an explicit stack,
+    /// so deeply nested input cannot overflow the call stack.
+    fn items(&mut self) {
+        let length = self.bytes.len();
+        let mut stack: Vec<(usize, usize)> = Vec::new();
         loop {
             self.skip_trivia();
-            if self.pos >= n {
-                return;
+            if self.pos >= length {
+                break;
             }
-            match b[self.pos] {
+            match self.bytes[self.pos] {
                 b'}' => {
-                    if nested {
-                        return;
-                    }
                     self.pos += 1;
-                    continue;
+                    if let Some(frame) = stack.pop() {
+                        self.close_block(frame);
+                    }
                 }
-                b';' => {
-                    self.pos += 1;
-                    continue;
-                }
-                _ => {}
+                b';' => self.pos += 1,
+                _ => self.item(&mut stack),
             }
-            let start = self.pos;
-            let (end, term) = self.scan_prelude(start);
-            let end = end.min(n);
-            let text = &src[start..end];
-            match term {
-                Term::Open => {
-                    let mark = self.out.len();
-                    if text.starts_with('@') {
-                        let p = minify_at_prelude(text);
-                        self.out.push_str(&p);
-                    } else {
-                        let p = minify_selector(text);
-                        self.out.push_str(&p);
-                    }
-                    self.out.push('{');
-                    let body = self.out.len();
-                    self.pos = end + 1;
-                    self.items(true);
-                    if self.pos < n {
-                        self.pos += 1; // the closing brace
-                    }
-                    if self.out.len() > body
-                        && self.out.ends_with(';')
-                        && !self.out.ends_with("\\;")
-                    {
-                        self.out.pop();
-                    }
-                    if self.out.len() == body {
-                        // empty rule: drop it entirely
-                        self.out.truncate(mark);
-                    } else {
-                        self.out.push('}');
-                    }
-                }
-                Term::Semi => {
-                    self.pos = end + 1;
-                    self.declaration(text);
-                }
-                Term::Close | Term::Eof => {
-                    self.pos = end;
-                    self.declaration(text);
-                }
+        }
+        while let Some(frame) = stack.pop() {
+            self.close_block(frame);
+        }
+    }
+
+    /// Parses one rule opening or one declaration at `self.pos`.
+    fn item(&mut self, stack: &mut Vec<(usize, usize)>) {
+        let src = self.src;
+        let start = self.pos;
+        let (end, term) = self.scan_prelude(start);
+        let end = end.min(src.len());
+        let mut text = &src[start..end];
+        match term {
+            Term::Open if is_custom_declaration(text) => {
+                let block_end = skip_block(self.bytes, end);
+                text = &src[start..block_end];
+                self.pos = block_end;
+                self.declaration(text);
             }
+            Term::Open => {
+                let mark = self.out.len();
+                if text.starts_with('@') {
+                    let p = minify_at_prelude(text);
+                    self.out.push_str(&p);
+                } else {
+                    let p = minify_selector(text);
+                    self.out.push_str(&p);
+                }
+                self.out.push('{');
+                stack.push((mark, self.out.len()));
+                self.pos = end + 1;
+            }
+            Term::Semi => {
+                self.pos = end + 1;
+                self.declaration(text);
+            }
+            Term::Close | Term::Eof => {
+                self.pos = end;
+                self.declaration(text);
+            }
+        }
+    }
+
+    /// Ends a block opened at `(mark, body)`: drops the last `;`, and the
+    /// whole rule when it is empty.
+    fn close_block(&mut self, (mark, body): (usize, usize)) {
+        if self.out.len() > body && self.out.ends_with(';') && !self.out.ends_with("\\;") {
+            self.out.pop();
+        }
+        if self.out.len() == body {
+            self.out.truncate(mark);
+        } else {
+            self.out.push('}');
         }
     }
 
@@ -437,53 +481,52 @@ impl<'a> Minifier<'a> {
 /// Selector (rule prelude): whitespace around combinators and commas goes away,
 /// descendant combinators stay.
 fn minify_selector(text: &str) -> String {
-    let b = text.as_bytes();
-    let n = b.len();
-    let mut out = String::with_capacity(n);
+    let bytes = text.as_bytes();
+    let length = bytes.len();
+    let mut out = String::with_capacity(length);
     let mut i = 0;
     let mut pending = false;
-    while i < n {
-        let c = b[i];
-        if is_ws(c) {
+    while i < length {
+        let byte = bytes[i];
+        if is_ws(byte) {
             pending = true;
             i += 1;
             continue;
         }
-        if c == b'/' && i + 1 < n && b[i + 1] == b'*' {
-            i = skip_comment(b, i);
-            pending = true;
+        if byte == b'/' && i + 1 < length && bytes[i + 1] == b'*' {
+            i = skip_comment(bytes, i);
             continue;
         }
         if pending {
             let drop = match out.as_bytes().last() {
                 None => true,
                 Some(&l) => matches!(l, b'>' | b'+' | b'~' | b',' | b'('),
-            } || matches!(c, b'>' | b'+' | b'~' | b',' | b')');
+            } || matches!(byte, b'>' | b'+' | b'~' | b',' | b')');
             if !drop {
                 out.push(' ');
             }
             pending = false;
         }
-        match c {
+        match byte {
             b'"' | b'\'' => {
-                let e = skip_string(b, i).min(n);
+                let e = skip_string(bytes, i).min(length);
                 out.push_str(&text[i..e]);
                 i = e;
             }
             b'[' => {
                 let s = i;
                 i += 1;
-                while i < n && b[i] != b']' {
-                    match b[i] {
+                while i < length && bytes[i] != b']' {
+                    match bytes[i] {
                         b'\\' => i += 2,
-                        b'"' | b'\'' => i = skip_string(b, i),
+                        b'"' | b'\'' => i = skip_string(bytes, i),
                         _ => i += 1,
                     }
                 }
-                i = (i + 1).min(n);
+                i = (i + 1).min(length);
                 out.push_str(&text[s..i]);
             }
-            b'\\' => i = copy_escape(text, b, i, &mut out),
+            b'\\' => i = copy_escape(text, bytes, i, &mut out),
             _ => i = push_char(text, i, &mut out),
         }
     }
@@ -493,21 +536,21 @@ fn minify_selector(text: &str) -> String {
 /// At-rule prelude (`@media ...`, `@import ...`): collapse whitespace and drop
 /// it around commas, inside parentheses and around the colon of a feature.
 fn minify_at_prelude(text: &str) -> String {
-    let b = text.as_bytes();
-    let n = b.len();
-    let mut out = String::with_capacity(n);
+    let bytes = text.as_bytes();
+    let length = bytes.len();
+    let mut out = String::with_capacity(length);
     let mut i = 0;
     let mut pending = false;
     let mut depth = 0usize;
-    while i < n {
-        let c = b[i];
-        if is_ws(c) {
+    while i < length {
+        let byte = bytes[i];
+        if is_ws(byte) {
             pending = true;
             i += 1;
             continue;
         }
-        if c == b'/' && i + 1 < n && b[i + 1] == b'*' {
-            i = skip_comment(b, i);
+        if byte == b'/' && i + 1 < length && bytes[i + 1] == b'*' {
+            i = skip_comment(bytes, i);
             pending = true;
             continue;
         }
@@ -515,29 +558,29 @@ fn minify_at_prelude(text: &str) -> String {
             let drop = match out.as_bytes().last() {
                 None => true,
                 Some(&l) => l == b',' || l == b'(' || (l == b':' && depth > 0),
-            } || c == b','
-                || c == b')'
-                || (c == b':' && depth > 0);
+            } || byte == b','
+                || byte == b')'
+                || (byte == b':' && depth > 0);
             if !drop {
                 out.push(' ');
             }
             pending = false;
         }
-        match c {
+        match byte {
             b'"' | b'\'' => {
-                let e = skip_string(b, i).min(n);
+                let e = skip_string(bytes, i).min(length);
                 out.push_str(&text[i..e]);
                 i = e;
             }
             b'(' => {
-                if is_url_open(b, i) {
-                    if let Some((s, e, next)) = unquoted_url(b, i + 1) {
-                        out.push('(');
-                        out.push_str(&text[s..e]);
-                        out.push(')');
-                        i = next;
-                        continue;
-                    }
+                if is_url_open(bytes, i)
+                    && let Some((s, e, next)) = unquoted_url(bytes, i + 1)
+                {
+                    out.push('(');
+                    out.push_str(&text[s..e]);
+                    out.push(')');
+                    i = next;
+                    continue;
                 }
                 depth += 1;
                 out.push('(');
@@ -548,7 +591,7 @@ fn minify_at_prelude(text: &str) -> String {
                 out.push(')');
                 i += 1;
             }
-            b'\\' => i = copy_escape(text, b, i, &mut out),
+            b'\\' => i = copy_escape(text, bytes, i, &mut out),
             _ => i = push_char(text, i, &mut out),
         }
     }
@@ -592,21 +635,21 @@ const LENGTH_UNITS: &[&str] = &[
 ];
 
 /// Value of a custom property: nearly raw, only comments and whitespace runs go.
-fn minify_custom_value(v: &str) -> String {
-    let b = v.as_bytes();
-    let n = b.len();
-    let mut out = String::with_capacity(n);
+fn minify_custom_value(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let length = bytes.len();
+    let mut out = String::with_capacity(length);
     let mut i = 0;
     let mut pending = false;
-    while i < n {
-        let c = b[i];
-        if is_ws(c) {
+    while i < length {
+        let byte = bytes[i];
+        if is_ws(byte) {
             pending = true;
             i += 1;
             continue;
         }
-        if c == b'/' && i + 1 < n && b[i + 1] == b'*' {
-            i = skip_comment(b, i);
+        if byte == b'/' && i + 1 < length && bytes[i + 1] == b'*' {
+            i = skip_comment(bytes, i);
             pending = true;
             continue;
         }
@@ -614,16 +657,16 @@ fn minify_custom_value(v: &str) -> String {
             out.push(' ');
         }
         pending = false;
-        match c {
+        match byte {
             b'"' | b'\'' => {
-                let e = skip_string(b, i).min(n);
-                out.push_str(&v[i..e]);
+                let e = skip_string(bytes, i).min(length);
+                out.push_str(&value[i..e]);
                 i = e;
             }
-            b'(' if is_url_open(b, i) => {
-                if let Some((s, e, next)) = unquoted_url(b, i + 1) {
+            b'(' if is_url_open(bytes, i) => {
+                if let Some((s, e, next)) = unquoted_url(bytes, i + 1) {
                     out.push('(');
-                    out.push_str(&v[s..e]);
+                    out.push_str(&value[s..e]);
                     out.push(')');
                     i = next;
                 } else {
@@ -631,8 +674,8 @@ fn minify_custom_value(v: &str) -> String {
                     i += 1;
                 }
             }
-            b'\\' => i = copy_escape(v, b, i, &mut out),
-            _ => i = push_char(v, i, &mut out),
+            b'\\' => i = copy_escape(value, bytes, i, &mut out),
+            _ => i = push_char(value, i, &mut out),
         }
     }
     if out.is_empty() && pending {
@@ -642,109 +685,150 @@ fn minify_custom_value(v: &str) -> String {
     out
 }
 
-fn minify_value(v: &str, prop: &str) -> String {
-    let b = v.as_bytes();
-    let n = b.len();
-    let mut out = String::with_capacity(n);
+/// Emits the `#...` token at `i`, shortening it when it is a hex color.
+/// Returns the new index.
+fn hash_color(value: &str, bytes: &[u8], start: usize, keep_hex: bool, out: &mut String) -> usize {
+    let mut i = start + 1;
+    while i < bytes.len()
+        && (bytes[i].is_ascii_alphanumeric()
+            || bytes[i] == b'-'
+            || bytes[i] == b'_'
+            || bytes[i] >= 0x80)
+    {
+        i += 1;
+    }
+    let hash = &value[start + 1..i];
+    let hex = matches!(hash.len(), 3 | 4 | 6 | 8) && hash.bytes().all(|x| x.is_ascii_hexdigit());
+    if hex && !keep_hex {
+        out.push('#');
+        out.push_str(&shorten_hex(hash));
+    } else {
+        out.push_str(&value[start..i]);
+    }
+    i
+}
+
+/// Is the whitespace between the output so far and the next byte useless?
+fn gap_dropped(out: &str, next: u8) -> bool {
+    let after = match out.as_bytes().last() {
+        None => true,
+        Some(&l) => matches!(l, b',' | b'(' | b'/' | b'!'),
+    };
+    after || matches!(next, b',' | b')' | b'/' | b'!')
+}
+
+/// Does a number start at `bytes[i]` (`1`, `.5`, `-1`, `+.5`)?
+fn starts_number(bytes: &[u8], i: usize) -> bool {
+    let at = |k: usize| bytes.get(i + k).copied().unwrap_or(0);
+    let (byte, next) = (at(0), at(1));
+    byte.is_ascii_digit()
+        || (byte == b'.' && next.is_ascii_digit())
+        || ((byte == b'+' || byte == b'-')
+            && (next.is_ascii_digit() || (next == b'.' && at(2).is_ascii_digit())))
+}
+
+/// Copies `.` and the digits after it as they are. Returns the new index.
+fn copy_fraction(value: &str, bytes: &[u8], i: usize, out: &mut String) -> usize {
+    let mut end = i + 1;
+    while end < bytes.len() && bytes[end].is_ascii_digit() {
+        end += 1;
+    }
+    out.push_str(&value[i..end]);
+    end
+}
+
+/// Value of a regular declaration: whitespace, numbers, colors and `url()` are shortened.
+fn minify_value(value: &str, prop: &str) -> String {
+    let bytes = value.as_bytes();
+    let length = bytes.len();
+    let mut out = String::with_capacity(length);
     let mut i = 0;
     let mut pending = false;
     // One entry per open parenthesis: are we inside a math function?
     let mut math: Vec<bool> = Vec::new();
     let keep_zero_unit = prop.contains("flex");
     let keep_hex = prop.contains("filter");
+    // Input index where the last number ended: a `.5` right after it is a new number.
+    let mut number_end = usize::MAX;
 
-    while i < n {
-        let c = b[i];
-        if is_ws(c) {
+    while i < length {
+        let byte = bytes[i];
+        if is_ws(byte) {
             pending = true;
             i += 1;
             continue;
         }
-        if c == b'/' && i + 1 < n && b[i + 1] == b'*' {
-            i = skip_comment(b, i);
+        if byte == b'/' && i + 1 < length && bytes[i + 1] == b'*' {
+            i = skip_comment(bytes, i);
             pending = true;
             continue;
         }
+        let glued = !pending && out.as_bytes().last().is_some_and(|&l| is_ident_byte(l));
+        let after_number = i == number_end;
         if pending {
-            let drop = match out.as_bytes().last() {
-                None => true,
-                Some(&l) => matches!(l, b',' | b'(' | b'/' | b'!'),
-            } || matches!(c, b',' | b')' | b'/' | b'!');
-            if !drop {
+            if !gap_dropped(&out, byte) {
                 out.push(' ');
             }
             pending = false;
         }
         let in_math = math.last().copied().unwrap_or(false);
-        let next = if i + 1 < n { b[i + 1] } else { 0 };
-        let next2 = if i + 2 < n { b[i + 2] } else { 0 };
+        let next = if i + 1 < length { bytes[i + 1] } else { 0 };
+        let starts_number = starts_number(bytes, i);
 
-        let starts_number = c.is_ascii_digit()
-            || (c == b'.' && next.is_ascii_digit())
-            || ((c == b'+' || c == b'-')
-                && (next.is_ascii_digit() || (next == b'.' && next2.is_ascii_digit())));
-
-        if c == b'"' || c == b'\'' {
-            let e = skip_string(b, i).min(n);
-            out.push_str(&v[i..e]);
+        if byte == b'"' || byte == b'\'' {
+            let e = skip_string(bytes, i).min(length);
+            out.push_str(&value[i..e]);
             i = e;
-        } else if c == b'(' {
+        } else if byte == b'(' {
             math.push(in_math);
             out.push('(');
             i += 1;
-        } else if c == b')' {
+        } else if byte == b')' {
             math.pop();
             out.push(')');
             i += 1;
-        } else if c == b'#' {
-            let s = i;
-            i += 1;
-            while i < n
-                && (b[i].is_ascii_alphanumeric() || b[i] == b'-' || b[i] == b'_' || b[i] >= 0x80)
-            {
-                i += 1;
-            }
-            let hash = &v[s + 1..i];
-            let hex =
-                matches!(hash.len(), 3 | 4 | 6 | 8) && hash.bytes().all(|x| x.is_ascii_hexdigit());
-            if hex && !keep_hex {
-                out.push('#');
-                out.push_str(&shorten_hex(hash));
-            } else {
-                out.push_str(&v[s..i]);
-            }
+        } else if byte == b'#' {
+            // `foo#aabbcc` is not a color: leave it alone.
+            i = hash_color(value, bytes, i, keep_hex || glued, &mut out);
+        } else if byte == b'.' && glued && !after_number {
+            // `b1.05`: the `.05` belongs to the identifier before it.
+            i = copy_fraction(value, bytes, i, &mut out);
         } else if starts_number {
-            i = number(v, b, i, in_math, keep_zero_unit, &mut out);
-        } else if is_ident_start(c) || (c == b'-' && (is_ident_start(next) || next == b'-')) {
+            if byte == b'.' && after_number {
+                out.push(' ');
+            }
+            i = number(value, bytes, i, in_math, keep_zero_unit, &mut out);
+            number_end = i;
+        } else if is_ident_start(byte) || (byte == b'-' && (is_ident_start(next) || next == b'-')) {
             let out_start = out.len();
             let start = i;
             let mut run = i;
-            while i < n {
-                if b[i] == b'\\' {
-                    out.push_str(&v[run..i]);
-                    i = copy_escape(v, b, i, &mut out);
+            while i < length {
+                if bytes[i] == b'\\' {
+                    out.push_str(&value[run..i]);
+                    i = copy_escape(value, bytes, i, &mut out);
                     run = i;
-                } else if is_ident_byte(b[i]) {
+                } else if is_ident_byte(bytes[i]) {
                     i += 1;
                 } else {
                     break;
                 }
             }
-            out.push_str(&v[run..i]);
+            out.push_str(&value[run..i]);
             let _ = start;
-            if i < n
-                && b[i] == b'+'
+            if i < length
+                && bytes[i] == b'+'
                 && out.len() - out_start == 1
                 && (out.ends_with('u') || out.ends_with('U'))
             {
                 // unicode-range: U+0025-00FF, U+4??, keep as is.
-                while i < n && !is_ws(b[i]) && b[i] != b',' {
-                    i = push_char(v, i, &mut out);
+                while i < length && !is_ws(bytes[i]) && bytes[i] != b',' {
+                    i = push_char(value, i, &mut out);
                 }
-            } else if i < n && b[i] == b'(' {
+            } else if i < length && bytes[i] == b'(' {
                 let name = out[out_start..].to_ascii_lowercase();
                 if name == "url" {
-                    i = url_function(v, b, i, &mut out, &mut math, in_math);
+                    i = url_function(value, bytes, i, &mut out, &mut math, in_math);
                 } else {
                     // `var()` and `env()` fallbacks are substituted as is, possibly
                     // inside a calc(): `0px` must not become `0` there.
@@ -760,41 +844,41 @@ fn minify_value(v: &str, prop: &str) -> String {
             }
         } else {
             // Any other punctuation: , / ! = : etc.
-            i = push_char(v, i, &mut out);
+            i = push_char(value, i, &mut out);
         }
     }
     out
 }
 
-/// `b[i]` is the `(` of `url(`. Emits the call, unquoting simple strings.
+/// `bytes[i]` is the `(` of `url(`. Emits the call, unquoting simple strings.
 fn url_function(
-    v: &str,
-    b: &[u8],
+    value: &str,
+    bytes: &[u8],
     i: usize,
     out: &mut String,
     math: &mut Vec<bool>,
     in_math: bool,
 ) -> usize {
-    let n = b.len();
-    if let Some((s, e, next)) = unquoted_url(b, i + 1) {
+    let length = bytes.len();
+    if let Some((s, e, next)) = unquoted_url(bytes, i + 1) {
         out.push('(');
-        out.push_str(&v[s..e]);
+        out.push_str(&value[s..e]);
         out.push(')');
         return next;
     }
     // Quoted: try to drop the quotes.
     let mut q = i + 1;
-    while q < n && is_ws(b[q]) {
+    while q < length && is_ws(bytes[q]) {
         q += 1;
     }
-    let str_end = skip_string(b, q);
-    let closed = str_end >= q + 2 && b[str_end - 1] == b[q];
+    let str_end = skip_string(bytes, q);
+    let closed = str_end >= q + 2 && bytes[str_end - 1] == bytes[q];
     let mut after = str_end;
-    while after < n && is_ws(b[after]) {
+    while after < length && is_ws(bytes[after]) {
         after += 1;
     }
-    if closed && after < n && b[after] == b')' {
-        let content = &v[q + 1..str_end - 1];
+    if closed && after < length && bytes[after] == b')' {
+        let content = &value[q + 1..str_end - 1];
         let simple = !content.is_empty()
             && content
                 .bytes()
@@ -813,58 +897,58 @@ fn url_function(
 
 /// Parses and re-serializes the number that starts at `i`. Returns the new index.
 fn number(
-    v: &str,
-    b: &[u8],
+    value: &str,
+    bytes: &[u8],
     mut i: usize,
     in_math: bool,
     keep_zero_unit: bool,
     out: &mut String,
 ) -> usize {
-    let n = b.len();
-    let sign = if b[i] == b'+' || b[i] == b'-' {
-        let s = b[i];
+    let length = bytes.len();
+    let sign = if bytes[i] == b'+' || bytes[i] == b'-' {
+        let s = bytes[i];
         i += 1;
         Some(s)
     } else {
         None
     };
     let int_start = i;
-    while i < n && b[i].is_ascii_digit() {
+    while i < length && bytes[i].is_ascii_digit() {
         i += 1;
     }
-    let int = &v[int_start..i];
+    let int = &value[int_start..i];
     let mut frac = "";
-    if i + 1 < n && b[i] == b'.' && b[i + 1].is_ascii_digit() {
+    if i + 1 < length && bytes[i] == b'.' && bytes[i + 1].is_ascii_digit() {
         i += 1;
         let fs = i;
-        while i < n && b[i].is_ascii_digit() {
+        while i < length && bytes[i].is_ascii_digit() {
             i += 1;
         }
-        frac = &v[fs..i];
+        frac = &value[fs..i];
     }
     let mut exp = "";
-    if i < n && (b[i] == b'e' || b[i] == b'E') {
+    if i < length && (bytes[i] == b'e' || bytes[i] == b'E') {
         let mut j = i + 1;
-        if j < n && (b[j] == b'+' || b[j] == b'-') {
+        if j < length && (bytes[j] == b'+' || bytes[j] == b'-') {
             j += 1;
         }
-        if j < n && b[j].is_ascii_digit() {
-            while j < n && b[j].is_ascii_digit() {
+        if j < length && bytes[j].is_ascii_digit() {
+            while j < length && bytes[j].is_ascii_digit() {
                 j += 1;
             }
-            exp = &v[i..j];
+            exp = &value[i..j];
             i = j;
         }
     }
     let unit_start = i;
-    if i < n && b[i] == b'%' {
+    if i < length && bytes[i] == b'%' {
         i += 1;
     } else {
-        while i < n && (is_ident_byte(b[i]) || b[i] == b'\\') {
+        while i < length && (is_ident_byte(bytes[i]) || bytes[i] == b'\\') {
             i += 1;
         }
     }
-    let unit = &v[unit_start..i];
+    let unit = &value[unit_start..i];
 
     let int_t = int.trim_start_matches('0');
     let frac_t = frac.trim_end_matches('0');
@@ -897,15 +981,19 @@ fn number(
     i
 }
 
+/// Shortens a lowercase-able hex color body (`ffffff` to `fff`) when lossless.
 fn shorten_hex(h: &str) -> String {
     let h = h.to_ascii_lowercase();
-    let b = h.as_bytes();
-    let pairs = |n: usize| (0..n).all(|k| b[2 * k] == b[2 * k + 1]);
-    match b.len() {
-        6 if pairs(3) => format!("{}{}{}", b[0] as char, b[2] as char, b[4] as char),
+    let bytes = h.as_bytes();
+    let pairs = |length: usize| (0..length).all(|k| bytes[2 * k] == bytes[2 * k + 1]);
+    match bytes.len() {
+        6 if pairs(3) => format!(
+            "{}{}{}",
+            bytes[0] as char, bytes[2] as char, bytes[4] as char
+        ),
         8 if pairs(4) => format!(
             "{}{}{}{}",
-            b[0] as char, b[2] as char, b[4] as char, b[6] as char
+            bytes[0] as char, bytes[2] as char, bytes[4] as char, bytes[6] as char
         ),
         _ => h,
     }
@@ -1119,5 +1207,42 @@ mod tests {
         ] {
             let _ = m(s);
         }
+    }
+
+    #[test]
+    fn deep_nesting_does_not_overflow() {
+        let n = 60_000;
+        let src = "a{".repeat(n) + &"}".repeat(n);
+        assert_eq!(m(&src), "");
+        let src = "a{b:c;".repeat(n) + &"}".repeat(n);
+        let out = m(&src);
+        assert!(out.starts_with("a{b:c;a{b:c;"));
+        assert!(out.trim_end_matches('}').ends_with("b:c;a{b:c"));
+    }
+
+    #[test]
+    fn comment_in_selector() {
+        assert_eq!(m(".a/* c */.b{x:y}"), ".a.b{x:y}");
+        assert_eq!(m(".a /* c */ .b{x:y}"), ".a .b{x:y}");
+    }
+
+    #[test]
+    fn numbers_inside_identifiers_stay() {
+        assert_eq!(m("a{x:b1.0}"), "a{x:b1.0}");
+        assert_eq!(m("a{x:e1.05}"), "a{x:e1.05}");
+        assert_eq!(m("a{x:1.0.5}"), "a{x:1 .5}");
+    }
+
+    #[test]
+    fn custom_property_blocks_and_empty() {
+        assert_eq!(m("a{--z:{a:b};--e:;}"), "a{--z:{a:b};--e:}");
+        assert_eq!(m("--z:{a:b};--e:;"), "--z:{a:b};--e:;");
+    }
+
+    #[test]
+    fn hex_only_for_color_tokens() {
+        assert_eq!(m("a{x:foo#aabbcc}"), "a{x:foo#aabbcc}");
+        assert_eq!(m("a{x:foo#001}"), "a{x:foo#001}");
+        assert_eq!(m("a{x:#aabbcc}"), "a{x:#abc}");
     }
 }

@@ -123,3 +123,71 @@ def test_main_is_callable(capsys, tmp_path):
 def test_version():
     r = run("--version")
     assert r.returncode == 0 and r.stdout.startswith("korpress 0.1.0")
+
+
+def test_existing_tmp_name_is_kept(tmp_path):
+    f = tmp_path / "a.js"
+    f.write_text("var a = 1 ;")
+    old = tmp_path / "a.js.korpress-tmp"
+    old.write_text("precious")
+    assert run("-q", "-i", str(f)).returncode == 0
+    assert old.read_text() == "precious"
+    assert f.read_text() == "var a=1;"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["a.js", "a.js.korpress-tmp"]
+
+
+@pytest.mark.parametrize("mode", [0o750, 0o600])
+def test_mode_kept_in_place_and_on_copy(tmp_path, mode):
+    f = tmp_path / "a.js"
+    f.write_text("var a = 1 ;")
+    f.chmod(mode)
+    assert run("-q", "-i", str(f)).returncode == 0
+    assert f.stat().st_mode & 0o777 == mode
+    o = tmp_path / "new.js"
+    assert run("-q", str(f), "-o", str(o)).returncode == 0
+    assert o.stat().st_mode & 0o777 == mode
+
+
+def test_in_place_on_symlink_keeps_link(tmp_path):
+    real = tmp_path / "real.js"
+    real.write_text("var a = 1 ;")
+    link = tmp_path / "link.js"
+    link.symlink_to(real)
+    assert run("-q", "-i", str(link)).returncode == 0
+    assert link.is_symlink()
+    assert real.read_text() == "var a=1;"
+
+
+def test_copy_skips_symlink_outside_tree(tmp_path):
+    secret = tmp_path / "secret.txt"
+    secret.write_text("secret")
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "ok.txt").write_text("ok")
+    (src / "leak.txt").symlink_to(secret)
+    r = run("-q", str(src), "-o", str(tmp_path / "out"), "--copy")
+    assert r.returncode == 0
+    assert (tmp_path / "out" / "ok.txt").read_text() == "ok"
+    assert not (tmp_path / "out" / "leak.txt").exists()
+    assert "symlink" in r.stderr
+
+
+def test_stdin_bad_output_is_one_line(tmp_path):
+    r = run("-t", "js", "-o", str(tmp_path), stdin="var a = 1;")
+    assert r.returncode == 1
+    assert "Traceback" not in r.stderr
+    assert r.stderr.startswith("korpress: <stdin>:")
+
+
+def test_unreadable_file_keeps_going(tmp_path):
+    (tmp_path / "a.js").write_text("var a = 1 ;")
+    bad = tmp_path / "b.js"
+    bad.write_text("var b = 1 ;")
+    bad.chmod(0)
+    r = run("-q", str(tmp_path), "-o", str(tmp_path / "out"))
+    bad.chmod(0o644)
+    if r.stderr.count("b.js") == 0:
+        pytest.skip("running as a user that can read anything")
+    assert r.returncode == 1
+    assert "Traceback" not in r.stderr
+    assert (tmp_path / "out" / "a.js").read_text() == "var a=1;"

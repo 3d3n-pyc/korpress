@@ -2,7 +2,7 @@
 //!
 //! Minifies each file (by extension) and writes `FILE.min` next to it.
 //! With `--stdout` and a single file, prints to stdout instead.
-use std::{env, fs, process};
+use std::{env, fs, path::Path, process};
 
 fn main() {
     let mut stdout = false;
@@ -19,9 +19,8 @@ fn main() {
     }
     let mut failed = 0;
     for f in files {
-        let src = match fs::read_to_string(&f) {
-            Ok(s) => s,
-            Err(_) => continue, // not UTF-8
+        let Ok(src) = fs::read_to_string(&f) else {
+            continue; // not UTF-8
         };
         if tokens {
             // best effort: tokens known until the first error
@@ -34,10 +33,19 @@ fn main() {
             }
             continue;
         }
-        let result = if f.ends_with(".css") {
+        let ext = Path::new(&f).extension();
+        let is_ext = |names: &[&str]| {
+            names
+                .iter()
+                .any(|n| ext.is_some_and(|e| e.eq_ignore_ascii_case(n)))
+        };
+        let result = if is_ext(&["css"]) {
             Ok(_korpress::css::minify(&src))
-        } else if f.ends_with(".html") || f.ends_with(".htm") {
-            Ok(_korpress::html::minify(&src, &Default::default()))
+        } else if is_ext(&["html", "htm"]) {
+            Ok(_korpress::html::minify(
+                &src,
+                &_korpress::html::Options::default(),
+            ))
         } else {
             _korpress::js::minify(&src)
         };
