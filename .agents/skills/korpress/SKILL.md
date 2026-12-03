@@ -98,10 +98,14 @@ except KorpressError as err:
   `keep_important_comments=False` (CLI: `--strip-license`) to drop it.
 - **Use it at build time, not per request.** Minify once when you build or
   deploy and serve the files. Do not call it in a request handler.
-- **Pair it with Korvex.** Write the minified files into the static folder,
-  compress them in the same build step, and serve them with
-  `app.static("/static", "public", precompressed=True)`. Nothing is
-  minified or compressed while serving.
+- **Pair it with Korvex.** From Korvex 1.0.0rc9, use its own command:
+  `pip install --pre "korvex[minify,brotli]"`, then
+  `korvex build static --out dist/static` (or `--in-place`), which minifies
+  with korpress and writes `.gz` and `.br` files. Serve the result with
+  `app.static("/static", "dist/static", precompressed=True)`. Never run it on
+  a templates folder, and do not keep your own `X.gz` or `X.br` next to a
+  file `X`: those names are reserved. Nothing is minified or compressed
+  while serving.
 
 ## Common mistakes
 

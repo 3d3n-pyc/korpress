@@ -1,6 +1,6 @@
 # With Korvex
 
-[Korvex](https://github.com/3d3n-pyc/korvex) is a Python web framework that can serve a folder of static files. This page shows how to make that folder as small as possible, with korpress and the standard library.
+[Korvex](https://github.com/3d3n-pyc/korvex) is a Python web framework that can serve a folder of static files. This page shows how to make that folder as small as possible. Korvex has its own command for it, which uses korpress.
 
 The order matters:
 
@@ -10,12 +10,49 @@ The order matters:
 
 Doing the work at build time is the point. Minifying or compressing on every request costs CPU each time and gives you a worse compression level, because the server has to be fast. At build time you can use the highest levels and take your time.
 
-## The build script
+## With `korvex build`
 
-Save this as `build_static.py`. It reads the folder `static/` and writes the finished files into `build/static/`. Your sources stay untouched.
+Since Korvex 1.0.0rc9, the command `korvex build` does the three steps for you. It minifies with korpress, writes `.gz` files (and `.br` files when brotli is installed) next to the results, and leaves the serving to `app.static`.
+
+```sh
+pip install --pre "korvex[minify,brotli]"
+korvex build static --out dist/static
+```
+
+`--out dist/static` copies the result into a new folder and leaves `static/` as it is. Use `--in-place` instead to change the folder itself, for example inside a Docker image. The `minify` extra installs korpress, and the `brotli` extra is optional.
+
+Then serve the built folder:
 
 ```python
-"""Minify, then compress, the static folder of a Korvex app."""
+from korvex import App
+
+app = App()
+app.static("/static", "dist/static", precompressed=True)
+```
+
+The arguments are the URL prefix, the directory, and `precompressed=True`. For `GET /static/css/app.css`, Korvex looks for `app.css.br` or `app.css.gz` (and `.zst`) next to the file, and sends the one the browser accepts in `Accept-Encoding`. The response keeps the type of the original file (`text/css`), and has `Content-Encoding` and `Vary: Accept-Encoding`. Korvex never creates these files while serving.
+
+A few things to know, all described in [Precompressed files](https://3d3n-pyc.github.io/korvex/routes/#precompressed-files) in the Korvex guide, which also lists every option:
+
+- **Never run it on a templates folder.** `{{ }}` and `{% %}` are not valid HTML or JavaScript, so minifying can change what a template says. Build only the folder you serve as static files.
+- **Names are reserved.** Next to a file `X`, the names `X.gz`, `X.br` and `X.zst` belong to its compressed copies. `korvex build` replaces or deletes them, so do not keep your own archive under one of these names beside its source.
+- Files named `*.min.*` are not minified again. If korpress rejects a file, that file keeps its original, the other files are still built, and the command exits with status 1.
+- Run it before the server starts, and again after you copy files to the machine that serves them. A compressed copy older than its original is ignored.
+
+See [precompression](glossary.md#precompression) and [gzip and brotli](glossary.md#gzip-and-brotli) in the glossary.
+
+## Without Korvex
+
+For another framework, or a plain web server, do the same steps yourself. Minifying alone is one command with the [command line](cli.md):
+
+```sh
+korpress static -o build/static --copy
+```
+
+Then compress the result. This short script does both steps with korpress and the standard library. It reads `static/` and writes `build/static/`, and your sources stay untouched.
+
+```python
+"""Minify, then gzip, a folder of static files."""
 
 import gzip
 import shutil
@@ -23,11 +60,6 @@ import sys
 from pathlib import Path
 
 import korpress
-
-try:
-    import brotli  # optional: only used when it is installed
-except ImportError:
-    brotli = None
 
 COMPRESS = {".html", ".css", ".js", ".mjs", ".svg", ".json", ".txt"}
 
@@ -38,25 +70,18 @@ def build(src: Path, dst: Path) -> None:
         out = dst / path.relative_to(src)
         out.parent.mkdir(parents=True, exist_ok=True)
 
-        # 1. Minify (HTML, CSS and JS); copy everything else, and files
-        #    that are already minified, as they are.
+        # 1. Minify HTML, CSS and JS; copy the rest, and files already minified.
         if korpress.kind_of(path) and ".min." not in path.name:
             korpress.minify_file(path, out)
         else:
             shutil.copyfile(path, out)
 
-        # 2. Compress next to the result, after it is written: Korvex ignores
-        #    a compressed file that is older than the original.
+        # 2. Compress after the file is written, so the copy is not older.
         if out.suffix.lower() in COMPRESS:
             data = out.read_bytes()
-            write_if_smaller(out.with_name(out.name + ".gz"), gzip.compress(data, 9, mtime=0), data)
-            if brotli:
-                write_if_smaller(out.with_name(out.name + ".br"), brotli.compress(data, quality=11), data)
-
-
-def write_if_smaller(target: Path, packed: bytes, data: bytes) -> None:
-    if len(packed) < len(data):
-        target.write_bytes(packed)
+            packed = gzip.compress(data, 9, mtime=0)
+            if len(packed) < len(data):
+                out.with_name(out.name + ".gz").write_bytes(packed)
 
 
 if __name__ == "__main__":
@@ -67,31 +92,14 @@ Run it with `python build_static.py static build/static`.
 
 - [`kind_of`](reference/korpress.md) tells which files korpress can minify, from the extension: `.html`, `.css` and `.js` (also `.htm`, `.mjs`, `.cjs`). Images, fonts and the like are copied.
 - [`minify_file(path, out)`](reference/korpress.md) reads `path`, writes the result to `out` and returns the size before and after, in bytes. A JavaScript file that korpress cannot minify (an unterminated string, for example) raises `korpress.KorpressError`, so the build stops instead of shipping a broken file. See [Limits and safety](limits.md).
-- Files with `.min.` in the name are copied as they are. The [command line](cli.md) does the same when it walks a folder with `--copy`.
-- `gzip` is in the standard library. **brotli is optional**: the script uses it only if the `brotli` package is installed (`pip install brotli`), and works without it. Brotli files are a little smaller than gzip files.
-- `write_if_smaller` skips a compressed copy that is not smaller than the original, which happens with very small files.
-- `mtime=0` makes the gzip output the same on every run, so your build gives identical bytes for identical input.
+- Brotli files are a little smaller than gzip files. To make them, install `brotli` (`pip install brotli`) and write `brotli.compress(data, quality=11)` to `X.br` the same way.
+- `mtime=0` makes the gzip output the same on every run.
 
-You can do step 1 from the shell instead, with the [command line](cli.md): `korpress static -o build/static --copy`. You then need a separate loop for step 2.
-
-## Serve the result
-
-```python
-from korvex import App
-
-app = App()
-app.static("/static", "build/static", precompressed=True)
-```
-
-The arguments are the URL prefix, the directory, and `precompressed=True`. For `GET /static/css/app.css`, Korvex looks for `app.css.br` or `app.css.gz` (and `.zst`) next to the file, and sends the one the browser accepts in `Accept-Encoding`. The response keeps the type of the original file (`text/css`), and has `Content-Encoding` and `Vary: Accept-Encoding`. Korvex never creates these files itself. See [Precompressed files](https://github.com/3d3n-pyc/korvex/blob/main/docs/routes.md#precompressed-files) in the Korvex guide for the full rules.
-
-A compressed file that is older than the original is ignored. This is why the script writes the compressed copy after the minified file. If you minify again later, compress again too.
-
-See [precompression](glossary.md#precompression) and [gzip and brotli](glossary.md#gzip-and-brotli) in the glossary.
+The same `app.static("/static", "build/static", precompressed=True)` line serves this result in Korvex.
 
 ## Real numbers
 
-The script was run on a copy of the static folder of Korvex's taskboard example: one HTML page, one stylesheet, one SVG icon and eleven JavaScript files, 78,309 bytes in total. brotli was not installed, so only gzip was made.
+These numbers come from a copy of the static folder of Korvex's taskboard example: one HTML page, one stylesheet, one SVG icon and eleven JavaScript files, 78,309 bytes in total. They were measured with the script above, with gzip only. `korvex build` minifies with the same korpress, and on this folder it reports the same 78,309 down to 60,832 bytes.
 
 | File | Original | Minified | Minified + gzip |
 | --- | ---: | ---: | ---: |
@@ -113,5 +121,5 @@ A request to `/static/css/app.css` with `Accept-Encoding: gzip`, through `korvex
 
 ## Notes
 
-- The `build/` folder is output. Keep it out of version control and make it part of your deploy.
+- The output folder (`dist/static` or `build/static`) is generated. Keep it out of version control and make it part of your deploy.
 - korpress does not change the meaning of your code, and it does not rename anything. That also means it does not bundle files together: each file is minified on its own.
