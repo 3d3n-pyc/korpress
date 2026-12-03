@@ -46,8 +46,10 @@ Line breaks that automatic semicolon insertion needs are kept, and `<pre>`,
 ## With Korvex
 
 [Korvex](https://github.com/3d3n-pyc/korvex) can serve a folder of static
-files. Minify that folder with korpress when you build, and Korvex serves the
-small files. See [With Korvex](https://3d3n-pyc.github.io/korpress/korvex/).
+files, and since 1.0.0rc9 its `korvex build` command minifies that folder with
+korpress and compresses it (`pip install --pre "korvex[minify,brotli]"`, then
+`korvex build static --out dist/static`). Korvex serves the small files with
+`precompressed=True`. See [With Korvex](https://3d3n-pyc.github.io/korpress/korvex/).
 
 ## Docs
 
