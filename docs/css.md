@@ -1,18 +1,17 @@
 # CSS
 
-**Use this when** you want a smaller stylesheet that does exactly the same
-thing in the browser.
+`minify_css` makes a stylesheet smaller. It removes what the browser does
+not need, such as comments and spaces, and the page still looks the same.
+See [Minifier](glossary.md#minifier) if the word is new to you.
 
-## The idea
+```python
+import korpress
 
-`minify_css` reads a stylesheet and writes it again with everything the
-browser does not need: comments, spaces, line breaks, the last `;` of a
-block, empty rules. It also writes some values in a shorter form, such as
-`0.50em` as `.5em`.
+korpress.minify_css('a { color : red ; }')
+# 'a{color:red}'
+```
 
-It does not merge rules, reorder them or rename anything. There is no
-parser tree: the stylesheet is read once from start to end. So the result
-is smaller, but not as small as a tool that rewrites your CSS.
+The spaces and the last `;` are gone, and the rule means the same.
 
 ## Before and after
 
@@ -43,6 +42,16 @@ body{margin:0;color:#fff;background:url(bg.png)}.card>.title,.card .sub{font-siz
 ```
 
 The input is 190 characters and the output is 97.
+
+## The idea
+
+`minify_css` reads a stylesheet and writes it again with everything the
+browser does not need: comments, spaces, line breaks, the last `;` of a
+block, empty rules. It also writes some values in a shorter form, such as
+`0.50em` as `.5em`.
+
+It does not merge rules, reorder them or rename anything. So the result is
+smaller, but not as small as a tool that rewrites your CSS.
 
 ## What korpress changes
 
@@ -79,7 +88,50 @@ A few details:
   space, or with parentheses, stays quoted.
 - The comment `/*! ... */` is kept. See the option below.
 
-## What it never changes
+## Options
+
+`minify_css(src, *, keep_important_comments=True)` has one option. It is
+keyword-only.
+
+### keep_important_comments
+
+A comment that starts with `/*!` is a license comment. Many licenses ask you
+to keep it in the file you ship, so korpress keeps it.
+
+```python
+src = "/*! MIT */ a { b : c } /* x */"
+
+korpress.minify_css(src)
+# '/*! MIT */a{b:c}'
+
+korpress.minify_css(src, keep_important_comments=False)
+# 'a{b:c}'
+```
+
+An important comment can be anywhere, not only at the top:
+
+```python
+korpress.minify_css("a{b:c}/*! mid */d{e:f}")
+# 'a{b:c}/*! mid */d{e:f}'
+```
+
+On the command line, `--strip-license` does the same as
+`keep_important_comments=False`. See [Command line](cli.md).
+
+### CSS inside HTML
+
+In an HTML page, `minify_html` runs this minifier on `<style>` blocks and on
+`style=""` attributes. You switch it off there with `minify_css=False`. See
+[HTML](html.md). A `style=""` attribute is a list of declarations, so
+korpress minifies it as one, and drops its important comments.
+
+## In depth
+
+This part is for exact behavior, edge cases and limits.
+
+There is no parser tree: the stylesheet is read once from start to end.
+
+### What it never changes
 
 Each claim below was run, and the output is shown.
 
@@ -119,44 +171,7 @@ Why each one is safe:
 - **Selectors are not reordered or merged.** Two rules with the same body
   stay two rules, because the order of rules can change which one wins.
 
-## Options
-
-`minify_css(src, *, keep_important_comments=True)` has one option. It is
-keyword-only.
-
-### keep_important_comments
-
-A comment that starts with `/*!` is a license comment. Many licenses ask you
-to keep it in the file you ship, so korpress keeps it.
-
-```python
-src = "/*! MIT */ a { b : c } /* x */"
-
-korpress.minify_css(src)
-# '/*! MIT */a{b:c}'
-
-korpress.minify_css(src, keep_important_comments=False)
-# 'a{b:c}'
-```
-
-An important comment can be anywhere, not only at the top:
-
-```python
-korpress.minify_css("a{b:c}/*! mid */d{e:f}")
-# 'a{b:c}/*! mid */d{e:f}'
-```
-
-On the command line, `--strip-license` does the same as
-`keep_important_comments=False`. See [Command line](cli.md).
-
-### CSS inside HTML
-
-In an HTML page, `minify_html` runs this minifier on `<style>` blocks and on
-`style=""` attributes. You switch it off there with `minify_css=False`. See
-[HTML](html.md). A `style=""` attribute is a list of declarations, so
-korpress minifies it as one, and drops its important comments.
-
-## Errors
+### Errors
 
 `minify_css` never raises `KorpressError`. A broken stylesheet is not
 refused: korpress does its best with what it can read. The result can lose
@@ -185,7 +200,7 @@ korpress.minify_css("a{}", True)
 The options are keyword-only, so `minify_css(src, False)` is refused on
 purpose.
 
-## Good to know
+### Good to know
 
 - The input is a `str`. To work with files, use `minify_file` or the
   [command line](cli.md).

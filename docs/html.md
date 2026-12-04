@@ -1,23 +1,21 @@
 # HTML
 
-**Use this when** you want smaller HTML pages that look and behave the same
-in the browser.
+`minify_html` makes a web page smaller. It removes what a browser ignores,
+such as comments and extra spaces, so the page loads faster and looks the
+same. See [Minifier](glossary.md#minifier) if the word is new to you.
 
-## The idea
+A small call is enough:
 
-`minify_html` removes what a browser ignores: comments, extra spaces, line
-breaks between blocks, quotes around simple attribute values. It handles the
-code inside the page too. A `<style>` block, a `style=""` attribute and a
-`<script>` block go through the [CSS](css.md) and [JavaScript](js.md)
-minifiers.
+```python
+import korpress
 
-The hard part of HTML is white space. Some spaces are shown on screen and
-some are not. korpress follows what a browser does: a space between two
-blocks (`<p>` and `<p>`) is not shown, so it goes. A space between two inline
-tags (`<b>` and `<i>`) is shown, so one space stays.
+korpress.minify_html('<p>  Hello,   <b>world</b>  </p><!-- bye -->')
+# '<p>Hello, <b>world</b></p>'
+```
 
-korpress does not build a tree and does not guess what you meant. It never
-adds, moves or removes tags.
+The spaces at the ends of the paragraph and the repeated spaces are gone,
+the comment is gone, and the space before `<b>` stays because a browser
+shows it.
 
 ## Before and after
 
@@ -61,6 +59,22 @@ The output is one line (cut here to fit):
 Look at three details. The comment is gone. `<b>world</b> !` keeps its
 space, because a browser shows it. `class="link big"` keeps its quotes,
 because the value has a space.
+
+## The idea
+
+`minify_html` removes what a browser ignores: comments, extra spaces, line
+breaks between blocks, quotes around simple attribute values. It handles the
+code inside the page too. A `<style>` block, a `style=""` attribute and a
+`<script>` block go through the [CSS](css.md) and [JavaScript](js.md)
+minifiers (see [Inline script and style](glossary.md#inline-script-and-style)).
+
+The hard part of HTML is white space. Some spaces are shown on screen and
+some are not. korpress follows what a browser does: a space between two
+blocks (`<p>` and `<p>`) is not shown, so it goes. A space between two inline
+tags (`<b>` and `<i>`) is shown, so one space stays.
+
+korpress does not guess what you meant. It never adds, moves or removes
+tags.
 
 ## What korpress changes
 
@@ -108,83 +122,6 @@ A few details:
 - JSON scripts are `application/json`, `application/ld+json`, `importmap`
   and `speculationrules`. Only the space outside strings goes. A JSON string
   such as `"x  y"` keeps its two spaces.
-
-## What it never changes
-
-Each claim below was run, and the output is shown.
-
-| Left alone | Before | After |
-|---|---|---|
-| Text in `<pre>` | `<pre>\n  a   b\n</pre>` | `<pre>\n  a   b\n</pre>` |
-| Tags inside `<pre>` | `<pre><code>  x\n  y</code></pre>` | `<pre><code>  x\n  y</code></pre>` |
-| Text in `<textarea>` | `<textarea>\n  a   b\n</textarea>` | `<textarea>\n  a   b\n</textarea>` |
-| The space between two inline tags | `<a>a</a> <a>b</a>` | `<a>a</a> <a>b</a>` |
-| The spaces inside an inline tag | `<p>a<b> b </b>c</p>` | `<p>a<b> b </b>c</p>` |
-| The space between two buttons | `<button>  Save  </button> <button> Cancel </button>` | `<button> Save </button> <button> Cancel </button>` |
-| Text in svg | `<svg viewBox="0 0 1 1">\n  <path d="M0 0"/>\n  <text> a  b </text>\n</svg>` | `<svg viewBox="0 0 1 1"><path d="M0 0"/><text> a b </text></svg>` |
-| `<style>` in svg | `<svg><style> a { b : c } </style></svg>` | `<svg><style> a { b : c } </style></svg>` |
-| A value that is not a class or a link | `<input value="  a  b  ">` | `<input value="  a  b  ">` |
-| A title | `<a title=" a  b ">x</a>` | `<a title=" a  b ">x</a>` |
-| An empty value that is not `class` or `style` | `<img src=a.png alt="">` | `<img src=a.png alt="">` |
-| An event handler | `<p onclick="go( 1 )">x</p>` | `<p onclick="go( 1 )">x</p>` |
-| Entities | `<a href="x=1&amp;y=2">x</a>` | `<a href="x=1&amp;y=2">x</a>` |
-| A non-breaking space | `<p>a  b</p>` | `<p>a  b</p>` |
-| A script of another type | `<script type="text/template"> <b> {{x}} </b> </script>` | `<script type=text/template> <b> {{x}} </b> </script>` |
-| A script that cannot be minified | `<script>var a = 'oops</script>` | `<script>var a = 'oops</script>` |
-| A conditional comment | `<!--[if IE]><p>ie</p><![endif]--><p>a</p>` | `<!--[if IE]><p>ie</p><![endif]--><p>a</p>` |
-| The case of tags and attributes | `<DIV ID="A">x</DIV>` | `<DIV ID=A>x</DIV>` |
-| A lone `<` or `>` in text | `<p>1 < 2 and 3 > 2</p>` | `<p>1 < 2 and 3 > 2</p>` |
-| CDATA | `<p>a</p><![CDATA[ x ]]><p>b</p>` | `<p>a</p><![CDATA[ x ]]><p>b</p>` |
-
-(In the ` ` row, ` ` stands for the real character U+00A0. korpress
-only collapses ASCII white space: space, tab, line feed, carriage return and
-form feed.)
-
-Why each one is safe:
-
-- **`<pre>` and `<textarea>`** show their text as you typed it. So their
-  content, and the tags inside `<pre>`, are copied byte for byte.
-- **Inline white space** is shown by a browser. `<b>big</b> <i>world</i>`
-  shows a space, so a single space stays. That is the only safe choice:
-  korpress cannot know that you did not want it.
-- **svg** text is drawn, so the space inside `<text>` is kept as one space.
-  Inside `<svg>` and `<math>`, attributes always keep their quotes, a `/>`
-  stays, and `<style>` and `<script>` are copied as they are.
-- **Attribute values** keep their meaning. Only `class` is cleaned, because a
-  class list ignores extra spaces, and only the ends of links are trimmed.
-  Other values (`value`, `title`, `alt`, `data-*`, event handlers) are
-  yours, so they are not touched.
-- **Scripts you did not write in JavaScript or JSON**, such as a
-  `text/template`, are copied as they are, because korpress cannot know their
-  syntax.
-
-### One thing to watch: `white-space: pre` in CSS
-
-korpress knows `<pre>` and `<textarea>`. It does **not** read your CSS, so it
-cannot know that an element is shown with `white-space: pre`. Its spaces are
-collapsed like any other:
-
-```python
-korpress.minify_html('<p style="white-space:pre">a    b</p>')
-# '<p style=white-space:pre>a b</p>'
-
-korpress.minify_html("<code>a    b</code>")
-# '<code>a b</code>'
-```
-
-If you rely on that, use `<pre>` for those elements, or minify that page with
-`collapse_whitespace=False`.
-
-### XHTML
-
-A document that starts with `<?xml` is treated as XHTML. korpress then keeps
-the quotes on every attribute and keeps `/>`, because XML needs them. It does
-not shorten boolean attributes either:
-
-```python
-korpress.minify_html('<?xml version="1.0"?><p><input disabled="disabled" /></p>')
-# '<?xml version="1.0"?><p><input disabled="disabled"/></p>'
-```
 
 ## Options
 
@@ -264,7 +201,91 @@ On the command line, `--no-css`, `--no-js` and `--keep-comments` do the same
 as `minify_css=False`, `minify_js=False` and `remove_comments=False`. There is
 no flag for `collapse_whitespace`. See [Command line](cli.md).
 
-## Errors
+## In depth
+
+This part is for exact behavior, edge cases and limits.
+
+korpress does not build a tree of the page. It reads the page once, from
+start to end.
+
+### What it never changes
+
+Each claim below was run, and the output is shown.
+
+| Left alone | Before | After |
+|---|---|---|
+| Text in `<pre>` | `<pre>\n  a   b\n</pre>` | `<pre>\n  a   b\n</pre>` |
+| Tags inside `<pre>` | `<pre><code>  x\n  y</code></pre>` | `<pre><code>  x\n  y</code></pre>` |
+| Text in `<textarea>` | `<textarea>\n  a   b\n</textarea>` | `<textarea>\n  a   b\n</textarea>` |
+| The space between two inline tags | `<a>a</a> <a>b</a>` | `<a>a</a> <a>b</a>` |
+| The spaces inside an inline tag | `<p>a<b> b </b>c</p>` | `<p>a<b> b </b>c</p>` |
+| The space between two buttons | `<button>  Save  </button> <button> Cancel </button>` | `<button> Save </button> <button> Cancel </button>` |
+| Text in svg | `<svg viewBox="0 0 1 1">\n  <path d="M0 0"/>\n  <text> a  b </text>\n</svg>` | `<svg viewBox="0 0 1 1"><path d="M0 0"/><text> a b </text></svg>` |
+| `<style>` in svg | `<svg><style> a { b : c } </style></svg>` | `<svg><style> a { b : c } </style></svg>` |
+| A value that is not a class or a link | `<input value="  a  b  ">` | `<input value="  a  b  ">` |
+| A title | `<a title=" a  b ">x</a>` | `<a title=" a  b ">x</a>` |
+| An empty value that is not `class` or `style` | `<img src=a.png alt="">` | `<img src=a.png alt="">` |
+| An event handler | `<p onclick="go( 1 )">x</p>` | `<p onclick="go( 1 )">x</p>` |
+| Entities | `<a href="x=1&amp;y=2">x</a>` | `<a href="x=1&amp;y=2">x</a>` |
+| A non-breaking space | `<p>a  b</p>` | `<p>a  b</p>` |
+| A script of another type | `<script type="text/template"> <b> {{x}} </b> </script>` | `<script type=text/template> <b> {{x}} </b> </script>` |
+| A script that cannot be minified | `<script>var a = 'oops</script>` | `<script>var a = 'oops</script>` |
+| A conditional comment | `<!--[if IE]><p>ie</p><![endif]--><p>a</p>` | `<!--[if IE]><p>ie</p><![endif]--><p>a</p>` |
+| The case of tags and attributes | `<DIV ID="A">x</DIV>` | `<DIV ID=A>x</DIV>` |
+| A lone `<` or `>` in text | `<p>1 < 2 and 3 > 2</p>` | `<p>1 < 2 and 3 > 2</p>` |
+| CDATA | `<p>a</p><![CDATA[ x ]]><p>b</p>` | `<p>a</p><![CDATA[ x ]]><p>b</p>` |
+
+(In the ` ` row, ` ` stands for the real character U+00A0. korpress
+only collapses ASCII white space: space, tab, line feed, carriage return and
+form feed.)
+
+Why each one is safe:
+
+- **`<pre>` and `<textarea>`** show their text as you typed it. So their
+  content, and the tags inside `<pre>`, are copied byte for byte.
+- **Inline white space** is shown by a browser. `<b>big</b> <i>world</i>`
+  shows a space, so a single space stays. That is the only safe choice:
+  korpress cannot know that you did not want it.
+- **svg** text is drawn, so the space inside `<text>` is kept as one space.
+  Inside `<svg>` and `<math>`, attributes always keep their quotes, a `/>`
+  stays, and `<style>` and `<script>` are copied as they are.
+- **Attribute values** keep their meaning. Only `class` is cleaned, because a
+  class list ignores extra spaces, and only the ends of links are trimmed.
+  Other values (`value`, `title`, `alt`, `data-*`, event handlers) are
+  yours, so they are not touched.
+- **Scripts you did not write in JavaScript or JSON**, such as a
+  `text/template`, are copied as they are, because korpress cannot know their
+  syntax.
+
+### One thing to watch: `white-space: pre` in CSS
+
+korpress knows `<pre>` and `<textarea>`. It does **not** read your CSS, so it
+cannot know that an element is shown with `white-space: pre`. Its spaces are
+collapsed like any other:
+
+```python
+korpress.minify_html('<p style="white-space:pre">a    b</p>')
+# '<p style=white-space:pre>a b</p>'
+
+korpress.minify_html("<code>a    b</code>")
+# '<code>a b</code>'
+```
+
+If you rely on that, use `<pre>` for those elements, or minify that page with
+`collapse_whitespace=False`.
+
+### XHTML
+
+A document that starts with `<?xml` is treated as XHTML. korpress then keeps
+the quotes on every attribute and keeps `/>`, because XML needs them. It does
+not shorten boolean attributes either:
+
+```python
+korpress.minify_html('<?xml version="1.0"?><p><input disabled="disabled" /></p>')
+# '<?xml version="1.0"?><p><input disabled="disabled"/></p>'
+```
+
+### Errors
 
 `minify_html` never raises `KorpressError`. If an inline script cannot be
 minified (for example a string that is never closed), korpress leaves that
@@ -293,7 +314,7 @@ korpress.minify_html("<p>", foo=True)
 # TypeError: minify_html() got an unexpected keyword argument 'foo'
 ```
 
-## Good to know
+### Good to know
 
 - Minifying the output again gives the same output.
 - To minify a file, use `minify_file` or the [command line](cli.md).

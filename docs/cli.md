@@ -1,8 +1,13 @@
 # Command line
 
-`korpress` makes HTML, CSS and JS files smaller from the shell. It installs
-with the package: `pip install --pre korpress`. The examples below use these
-small files. `style.css`:
+`korpress` makes HTML, CSS and JS files smaller from the shell. This is
+called minifying: it removes the comments, spaces and line breaks that a
+browser does not need, so the files load faster and work the same. The
+command installs with the package: `pip install --pre korpress`.
+
+## One file to the screen
+
+Take a small file, `style.css`:
 
 ```css
 /* Main styles */
@@ -16,7 +21,25 @@ h1 {
 }
 ```
 
-`app.js`:
+With one file and no other option, korpress prints the result on stdout (the
+screen) and no statistics. The file is not changed.
+
+```sh
+korpress style.css
+```
+
+```text
+body{margin:0;color:#fff}h1{font-size:2em}
+```
+
+The result has no final line break, so the next prompt may follow it on the
+same line.
+
+To save the result in a file, use `-o`, see [Options](#options).
+
+## The other sample files
+
+The next examples also use these two small files. `app.js`:
 
 ```js
 // Greets the user
@@ -61,22 +84,6 @@ usage: korpress [-h] [-o OUT] [-i] [-t {html,css,js}] [--copy] [--no-css]
 
 `PATH` is one or more files or folders. With none, korpress reads
 [stdin](#stdin-and-stdout).
-
-## One file to the screen
-
-With one file and no other option, korpress prints the result on stdout and
-no statistics. The file is not changed.
-
-```sh
-korpress style.css
-```
-
-```text
-body{margin:0;color:#fff}h1{font-size:2em}
-```
-
-The result has no final line break, so the next prompt may follow it on the
-same line.
 
 ## Options
 
@@ -332,7 +339,11 @@ Without `-t`:
 korpress: error: reading stdin needs --type html|css|js
 ```
 
-## Exit codes
+## In depth
+
+The details for scripts and build tools.
+
+### Exit codes
 
 | Code | Meaning |
 |---|---|
