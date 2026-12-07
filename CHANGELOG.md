@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Docs
+
+- The documentation site is built with Zensical instead of MkDocs Material: `uv run --group docs zensical build --strict --clean`.
+
 ### Security
 
 - `minify_html` no longer joins a text `<` (or `</`) to the text after a removed comment. `<<!-- c -->script>` used to become a real `<script>` tag: the comment is now kept in that one case. Nothing to update.
