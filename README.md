@@ -1,5 +1,7 @@
 # korpress
 
+[![CybeDefend: SHIP](https://www.cybedefend.com/badge/ship.svg)](https://www.cybedefend.com/badge)
+
 A fast HTML, CSS and JS minifier for Python, written in Rust. It removes
 comments and whitespace and makes safe rewrites. It has no dependency.
 
