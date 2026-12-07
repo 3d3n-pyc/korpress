@@ -1,9 +1,31 @@
-# korpress
+<div align="center">
 
-[![CybeDefend: SHIP](https://www.cybedefend.com/badge/ship.svg)](https://www.cybedefend.com/badge)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/3d3n-pyc/korpress/main/docs/assets/banner-dark.svg">
+  <img alt="korpress" src="https://raw.githubusercontent.com/3d3n-pyc/korpress/main/docs/assets/banner-light.svg" width="380">
+</picture>
 
-A fast HTML, CSS and JS minifier for Python, written in Rust. It removes
-comments and whitespace and makes safe rewrites. It has no dependency.
+*A fast HTML, CSS and JS minifier for Python, written in Rust.*
+
+[![PyPI](https://img.shields.io/pypi/v/korpress.svg)](https://pypi.org/project/korpress/)
+[![Python versions](https://img.shields.io/pypi/pyversions/korpress.svg)](https://pypi.org/project/korpress/)
+[![CI](https://github.com/3d3n-pyc/korpress/actions/workflows/ci.yml/badge.svg)](https://github.com/3d3n-pyc/korpress/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/3d3n-pyc/korpress/blob/main/LICENSE)
+
+<a href="https://www.cybedefend.com/badge"><img src="https://www.cybedefend.com/badge/ship.svg" alt="CybeDefend: SHIP" height="36"></a>
+
+<p>
+  <a href="#install">Install</a> ·
+  <a href="#example">Example</a> ·
+  <a href="#with-korvex">With Korvex</a> ·
+  <a href="#docs">Docs</a> ·
+  <a href="#build-and-test">Build and test</a>
+</p>
+
+</div>
+
+korpress removes comments and whitespace and makes safe rewrites. It has no
+dependency.
 
 Alpha: the API may change before 1.0. Python 3.10 and later, free-threaded
 3.14t included.
