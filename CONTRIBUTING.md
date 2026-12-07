@@ -64,8 +64,8 @@ CI runs the same checks, and the Python tests on 3.10 to 3.14 and on
 free-threaded 3.14t. To preview the docs:
 
 ```sh
-uv run --group docs mkdocs serve      # http://127.0.0.1:8000, reloads on save
-uv run --group docs mkdocs build --strict -d target/site
+uv run --group docs zensical serve       # http://127.0.0.1:8000, reloads on save
+uv run --group docs zensical build --strict --clean
 ```
 
 CI builds them with `--strict`: a broken link or reference fails the PR.

@@ -21,7 +21,7 @@ cargo fmt && cargo clippy --all-targets --features python -- -D warnings && carg
 uv run ruff check . && uv run ruff format .
 uv run pyright
 uv run pytest
-uv run --group docs mkdocs build --strict -d target/site   # if docs or docstrings changed
+uv run --group docs zensical build --strict --clean   # if docs or docstrings changed
 ```
 
 `tests/test_node.py` needs Node.js and is skipped without it. CI has it, so
