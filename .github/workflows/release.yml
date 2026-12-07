@@ -59,6 +59,7 @@ jobs:
         with:
           name: wheels-linux-${{ matrix.target }}
           path: dist
+          retention-days: 7
 
   macos:
     needs: check-version
@@ -88,6 +89,7 @@ jobs:
         with:
           name: wheels-macos-${{ matrix.target }}
           path: dist
+          retention-days: 7
 
   windows:
     needs: check-version
@@ -113,6 +115,7 @@ jobs:
         with:
           name: wheels-windows
           path: dist
+          retention-days: 7
 
   sdist:
     needs: check-version
@@ -142,6 +145,7 @@ jobs:
         with:
           name: wheels-sdist
           path: dist
+          retention-days: 7
 
   free-threaded:
     # Wheels for free-threaded Python (3.14t): the abi3 wheels above don't
@@ -184,6 +188,7 @@ jobs:
         with:
           name: wheels-free-threaded-${{ runner.os }}-${{ matrix.target }}
           path: dist
+          retention-days: 7
 
   publish:
     name: Publish to PyPI
