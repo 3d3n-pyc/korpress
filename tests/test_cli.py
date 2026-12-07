@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 
@@ -197,3 +198,19 @@ def test_unreadable_file_keeps_going(tmp_path):
     assert r.returncode == 1
     assert "Traceback" not in r.stderr
     assert (tmp_path / "out" / "a.js").read_text() == "var a=1;"
+
+
+def test_folder_mode_minifies_symlink_inside_tree(tmp_path):
+    """A symlink to a file inside the same folder is still minified."""
+    if not hasattr(os, "symlink"):
+        pytest.skip("no symlink support")
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "real.css").write_text("a { color : red ; }")
+    try:
+        (src / "link.css").symlink_to(src / "real.css")
+    except OSError:
+        pytest.skip("cannot create symlinks")
+    out = tmp_path / "out"
+    assert run("-q", str(src), "-o", str(out)).returncode == 0
+    assert (out / "link.css").read_text() == "a{color:red}"

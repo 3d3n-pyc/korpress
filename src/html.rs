@@ -341,7 +341,9 @@ impl<'a> Minifier<'a> {
             || inner.starts_with("<![endif]")
             || inner.contains("<![endif]");
         self.pos = end;
-        if conditional || !self.opts.remove_comments {
+        // Removing a comment must not join a text `<` or `</` to what follows.
+        let joins = self.out.ends_with('<') || self.out.ends_with("</");
+        if conditional || joins || !self.opts.remove_comments {
             self.write_inline_raw(all);
         }
     }
@@ -892,6 +894,17 @@ mod tests {
 
     fn m(s: &str) -> String {
         minify(s, &Options::default())
+    }
+
+    #[test]
+    fn comment_removal_never_joins_text_lt() {
+        let a = m("<<!-- c -->script>alert(1)</script>");
+        assert!(!a.starts_with("<script>"), "{a}");
+        let b = m("<p><<!-- a --><!-- b -->img src=x onerror=alert(1)></p>");
+        assert!(!b.contains("<img"), "{b}");
+        let c = m("<p>a</<!-- c -->b></p>");
+        assert!(!c.contains("</b>"), "{c}");
+        assert_eq!(m("<p>a<!-- c -->b</p>"), "<p>ab</p>");
     }
 
     #[test]

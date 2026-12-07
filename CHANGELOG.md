@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- `minify_html` no longer joins a text `<` (or `</`) to the text after a removed comment. `<<!-- c -->script>` used to become a real `<script>` tag: the comment is now kept in that one case. Nothing to update.
+- `korpress DIR -o OUT` and `korpress DIR --in-place` skip a symlink that points outside `DIR`, for every file, as `--copy` already did. Such a link used to be read into `OUT`, or have its target rewritten in place. Nothing to update; the skipped file is named on stderr.
+
 ## 0.1.0a2
 
 ### Fixed

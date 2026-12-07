@@ -125,7 +125,7 @@ What that means in practice, in-place mode included:
 - **Two processes can write the same target** without sharing a temporary file. The last one to finish wins.
 - **A stale temporary file can stay** only if the process is killed between the write and the move. It is an extra file you can delete.
 - **In a folder, one bad file does not stop the others.** An unreadable file or a minifier error is reported on stderr as one line (`korpress: path: reason`), the other files are still done, and the exit code is 1. There is no rollback of the files that succeeded.
-- **`--copy` and symlinks.** A non-minified file that is a symlink pointing outside the input folder is skipped with a warning, not copied. Symlinks that stay inside the folder are copied as files.
+- **Symlinks in a folder run.** A file that is a symlink pointing outside the input folder is skipped with a warning: it is neither minified, nor copied, nor rewritten in place. So a folder you did not write cannot make korpress read or change a file elsewhere. Symlinks that stay inside the folder are handled like the files they point to.
 - **Skipped files.** In a folder run, names with `.min.`, hidden folders and `node_modules` are skipped. Without `--copy`, skipped files are not copied into `-o dir/`.
 
 Other cases:

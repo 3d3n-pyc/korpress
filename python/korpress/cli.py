@@ -118,11 +118,8 @@ def _why(e: Exception) -> str:
     return str(e).replace("\n", " ")
 
 
-def _copy_plain(src: Path, dest: Path, root: Path) -> None:
-    """Copies a non-minified file, skipping symlinks that leave the input folder."""
-    if _escapes(src, root):
-        print(f"korpress: {src}: skipped, symlink points outside {root}", file=sys.stderr)
-        return
+def _copy_plain(src: Path, dest: Path) -> None:
+    """Copies a non-minified file to ``dest``, creating its folder."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, dest)
 
@@ -163,15 +160,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         if out and out.exists() and not out.is_dir():
             parser.error("--output must be a directory here")
 
-    jobs: list[tuple] = []  # (source, destination or None, kind or None, copy, root)
+    jobs: list[tuple] = []  # (source, destination or None, kind or None, copy)
     for p in inputs:
         if p.is_dir():
             if out is not None and out.resolve() == p.resolve():
                 parser.error("--output cannot be the input directory (use --in-place)")
             for f in _walk(p):
+                if _escapes(f, p):
+                    print(f"korpress: {f}: skipped, symlink points outside {p}", file=sys.stderr)
+                    continue
                 dest = (out / f.relative_to(p)) if out else f
                 k = None if _is_min(f) else (args.type or kind_of(f))
-                jobs.append((f, dest, k, out is not None and args.copy, p))
+                jobs.append((f, dest, k, out is not None and args.copy))
         else:
             if out is not None:
                 dest = out / p.name if (out.is_dir() or str(args.output).endswith(("/", "\\"))) else out
@@ -180,14 +180,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             k = args.type or kind_of(p)
             if k is None:
                 parser.error(f"cannot guess the type of {p}, use --type")
-            jobs.append((p, dest, k, False, None))
+            jobs.append((p, dest, k, False))
 
     failures = total_before = total_after = done = 0
-    for src, dest, kind, copy, root in jobs:
+    for src, dest, kind, copy in jobs:
         try:
             if kind is None:
                 if copy and dest is not None:
-                    _copy_plain(src, dest, root)
+                    _copy_plain(src, dest)
                 continue
             before, after = _one(args, src, dest, kind)
         except (KorpressError, OSError, UnicodeDecodeError) as e:
