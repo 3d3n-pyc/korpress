@@ -8,6 +8,8 @@ edit_uri: edit/main/docs/
 copyright: MIT License
 
 theme:
+  logo: assets/logo.svg
+  favicon: assets/logo.svg
   features:
     - navigation.sections
     - navigation.instant
