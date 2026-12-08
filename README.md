@@ -16,29 +16,19 @@
 
 <p>
   <a href="#install">Install</a> ·
-  <a href="#example">Example</a> ·
+  <a href="#why-korpress">Why korpress</a> ·
   <a href="#with-korvex">With Korvex</a> ·
-  <a href="#docs">Docs</a> ·
-  <a href="#build-and-test">Build and test</a>
+  <a href="#the-guide">Guide</a> ·
+  <a href="#contributing">Contributing</a>
 </p>
 
 </div>
-
-korpress removes comments and whitespace and makes safe rewrites. It has no
-dependency.
-
-Alpha: the API may change before 1.0. Python 3.10 and later, free-threaded
-3.14t included.
 
 ## Install
 
 ```sh
 pip install --pre korpress
 ```
-
-Documentation: https://3d3n-pyc.github.io/korpress/
-
-## Example
 
 ```python
 import korpress
@@ -58,32 +48,66 @@ korpress app.js                  # to stdout
 korpress site/ -o dist/          # a whole tree, with statistics
 ```
 
-## What it never changes
+## Why korpress
 
-korpress never renames a variable, never removes code and never rewrites what
-your code means. JS is not parsed into a tree, so the result is about what you
-get from removing comments and whitespace, not what terser or esbuild give.
-Line breaks that automatic semicolon insertion needs are kept, and `<pre>`,
-`<textarea>` and conditional comments are left alone. The limits are listed in
-[Limits and safety](https://3d3n-pyc.github.io/korpress/limits/).
+korpress removes comments and whitespace and makes safe rewrites.
+
+- **Fast.** The core is written in Rust.
+- **Safe.** It never renames a variable, never removes code and never
+  rewrites what your code means. JS is not parsed into a tree, so the result
+  is about what you get from removing comments and whitespace, not what
+  terser or esbuild give. Line breaks that automatic semicolon insertion
+  needs are kept, and `<pre>`, `<textarea>` and conditional comments are
+  left alone. The limits are listed in
+  [Limits and safety](https://3d3n-pyc.github.io/korpress/limits/).
+- **No dependency.** HTML, CSS and JS, from Python or from the command line,
+  for one string or a whole tree.
+- **Free-threaded.** Python 3.14t is supported.
+
+It is in alpha: the API may change before 1.0. Python 3.10 and later.
 
 ## With Korvex
 
 [Korvex](https://github.com/3d3n-pyc/korvex) can serve a folder of static
-files, and since 1.0.0rc9 its `korvex build` command minifies that folder with
-korpress and compresses it (`pip install --pre "korvex[minify,brotli]"`, then
-`korvex build static --out dist/static`). Korvex serves the small files with
-`precompressed=True`. See [With Korvex](https://3d3n-pyc.github.io/korpress/korvex/).
+files. Its `korvex build` command minifies that folder with korpress and
+compresses it:
 
-## Docs
+```sh
+pip install "korvex[minify,brotli]"
+korvex build static --out dist/static
+```
 
-Start with the [tutorial](https://3d3n-pyc.github.io/korpress/tutorial/): it
-minifies a small site step by step. The
-[command line](https://3d3n-pyc.github.io/korpress/cli/) page lists every
-option. For AI assistants, see
-[the AI page](https://3d3n-pyc.github.io/korpress/ai/), with `llms.txt`.
+Korvex serves the small files with `precompressed=True`. See
+[With Korvex](https://3d3n-pyc.github.io/korpress/korvex/).
 
-## Build and test
+## The guide
+
+The full guide is at https://3d3n-pyc.github.io/korpress/. For AI assistants
+there is an `llms.txt`, described on
+[the AI page](https://3d3n-pyc.github.io/korpress/ai/).
+
+- [Tutorial](https://3d3n-pyc.github.io/korpress/tutorial/): minify a small
+  site step by step.
+- [Command line](https://3d3n-pyc.github.io/korpress/cli/): every option of
+  the `korpress` command.
+- [HTML](https://3d3n-pyc.github.io/korpress/html/): what the HTML minifier
+  changes and leaves alone.
+- [CSS](https://3d3n-pyc.github.io/korpress/css/): what the CSS minifier
+  changes and leaves alone.
+- [JavaScript](https://3d3n-pyc.github.io/korpress/js/): what the JS minifier
+  changes and leaves alone.
+- [Limits and safety](https://3d3n-pyc.github.io/korpress/limits/): what
+  korpress does not do, errors and safety limits.
+- [With Korvex](https://3d3n-pyc.github.io/korpress/korvex/): minify the
+  assets of a Korvex app.
+- [From Rust](https://3d3n-pyc.github.io/korpress/rust/): use the Rust core
+  without Python.
+- [Glossary](https://3d3n-pyc.github.io/korpress/glossary/): plain-words
+  definitions of the terms used.
+- [For AI assistants](https://3d3n-pyc.github.io/korpress/ai/): `llms.txt`
+  and notes for AI assistants.
+
+## Contributing
 
 ```sh
 uv sync
@@ -92,9 +116,11 @@ uv run pytest                      # Python tests
 cargo test                         # Rust tests, no Python needed
 ```
 
-Contributor rules are in [AGENTS.md](AGENTS.md). Changes are listed in
-[CHANGELOG.md](CHANGELOG.md).
+- [AGENTS.md](https://github.com/3d3n-pyc/korpress/blob/main/AGENTS.md):
+  contributor rules.
+- [CHANGELOG.md](https://github.com/3d3n-pyc/korpress/blob/main/CHANGELOG.md):
+  changes by release.
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/3d3n-pyc/korpress/blob/main/LICENSE).
