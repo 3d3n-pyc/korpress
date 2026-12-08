@@ -62,7 +62,7 @@ korpress removes comments and whitespace and makes safe rewrites.
   [Limits and safety](https://3d3n-pyc.github.io/korpress/limits/).
 - **No dependency.** HTML, CSS and JS, from Python or from the command line,
   for one string or a whole tree.
-- **Free-threaded.** Python 3.14t is supported.
+- **Free-threaded.** Python 3.14t and 3.15t are supported.
 
 It is in alpha: the API may change before 1.0. Python 3.10 and later.
 
