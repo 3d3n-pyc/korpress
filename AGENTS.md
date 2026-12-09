@@ -29,8 +29,8 @@ install it before saying a JS change is done.
 
 ## Rules
 
-- **Python 3.10 to 3.14, and free-threaded 3.14t.** CI also runs the tests on
-  3.14t with `-W error::RuntimeWarning`.
+- **Python 3.10 to 3.15, and free-threaded 3.14t and 3.15t.** CI also runs the tests on
+  3.14t and 3.15t with `-W error::RuntimeWarning`.
 - **The output must never change meaning.** A minifier bug breaks a user's
   site. When a rule is unsure, leave the input as it is. Every new rule needs
   a test, and a JS rule also needs a differential test in `tests/test_node.py`

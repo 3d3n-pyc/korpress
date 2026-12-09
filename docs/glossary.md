@@ -6,7 +6,7 @@ Short meanings for the words the guide uses. Each one ends with where korpress c
 
 Python extensions written in a compiled language are usually built once for each Python version. An abi3 build uses a stable subset of Python's C interface, so one file works on every Python from a minimum version onward.
 
-In korpress: the regular wheels are built as abi3 for Python 3.10 and later, so one wheel covers 3.10 to 3.14. The free-threaded build needs its own wheel, see [free-threaded](#free-threaded). See [Rust](rust.md) for the crate behind it.
+In korpress: the regular wheels are built as abi3 for Python 3.10 and later, so one wheel covers 3.10 to 3.15. The free-threaded build needs its own wheel, see [free-threaded](#free-threaded). See [Rust](rust.md) for the crate behind it.
 
 ## ASI
 
@@ -64,9 +64,9 @@ In korpress: the JavaScript tests run the original and the minified script in No
 
 ## Free-threaded
 
-A Python build, available from 3.13 and written `3.14t` for 3.14, that runs without the global interpreter lock. Several threads can then run Python code at the same time. Compiled extensions have to be built for it.
+A Python build, available from 3.13 and written `3.14t` for 3.14 and `3.15t` for 3.15, that runs without the global interpreter lock. Several threads can then run Python code at the same time. Compiled extensions have to be built for it.
 
-In korpress: the tests run on 3.14t in CI, and the release builds separate wheels for it, because the abi3 wheels do not cover it. See [abi3](#abi3).
+In korpress: the tests run on 3.14t and 3.15t in CI, and the release builds separate wheels for it, because the abi3 wheels do not cover it. See [abi3](#abi3).
 
 ## gzip and brotli
 

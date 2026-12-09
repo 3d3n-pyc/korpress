@@ -56,15 +56,15 @@ jobs:
         run: uv run --no-sync pyright
 
   test:
-    # Python 3.14t is the free-threaded build. -W error::RuntimeWarning fails
-    # the run if any module turns the GIL back on, which would undo the point.
+    # A python ending in t is the free-threaded build. -W error::RuntimeWarning
+    # fails the run if any module turns the GIL back on, which would undo the point.
     name: Python ${{ matrix.python }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.14t"]
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.14t", "3.15", "3.15t"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -92,9 +92,9 @@ jobs:
         run: uv run --no-sync maturin develop --release --uv
 
       - name: Tests
-        if: matrix.python != '3.14t'
+        if: ${{ !endsWith(matrix.python, 't') }}
         run: uv run --no-sync pytest
 
       - name: Tests (free-threaded)
-        if: matrix.python == '3.14t'
+        if: endsWith(matrix.python, 't')
         run: uv run --no-sync python -m pytest -W error::RuntimeWarning

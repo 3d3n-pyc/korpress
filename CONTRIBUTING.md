@@ -60,8 +60,8 @@ uv run pyright
 uv run pytest
 ```
 
-CI runs the same checks, and the Python tests on 3.10 to 3.14 and on
-free-threaded 3.14t. To preview the docs:
+CI runs the same checks, and the Python tests on 3.10 to 3.15 and on
+free-threaded 3.14t and 3.15t. To preview the docs:
 
 ```sh
 uv run --group docs zensical serve       # http://127.0.0.1:8000, reloads on save
@@ -132,7 +132,7 @@ git push origin v0.1.0a1
 The release workflow (`.github/workflows/release.yml`) first checks that the
 tag, without its `v`, equals the version in `pyproject.toml`; if not, it
 stops. It then builds wheels for Linux (x86_64, aarch64), macOS (Intel and
-Apple silicon), Windows and free-threaded 3.14t, plus an sdist. Each one is
+Apple silicon), Windows and free-threaded 3.14t and 3.15t, plus an sdist. Each one is
 installed in a fresh environment and smoke-tested, and the result is
 published to PyPI. Run by hand from the Actions tab, it builds and tests
 without publishing.
